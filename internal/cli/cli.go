@@ -177,7 +177,24 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 
 	diffRep := report.DiffRuns(nominalRun, faultRun)
 
-	switch strings.ToLower(*format) {
+	switch strings.ToLower(strings.TrimSpace(*format)) {
+	case "text", "":
+		fmt.Fprintf(stdout, "=== BIJIH OFFLINE DEMO (seed=%d) ===\n", *seed)
+		fmt.Fprintf(stdout, "Baseline Nominal Shift (%s): Health=%d/100 | Alerts=%d | CuRecovery=%.2f%%\n\n",
+			nominalRun.RunID, nominalRun.HealthScore, len(nominalRun.Alerts),
+			domain.BpsToPercent(nominalRun.Reconciliation.CuRecoveryBps))
+		textOut, err := report.FormatText(faultRun)
+		if err != nil {
+			fmt.Fprintf(stderr, "format text: %v\n", err)
+			return 1
+		}
+		fmt.Fprint(stdout, string(textOut))
+		diffOut, err := report.FormatDiffText(diffRep)
+		if err != nil {
+			fmt.Fprintf(stderr, "format diff: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "\n%s", string(diffOut))
 	case "json":
 		out, err := json.MarshalIndent(map[string]any{
 			"nominal_run": nominalRun,
@@ -197,22 +214,8 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprint(stdout, string(out))
 	default:
-		fmt.Fprintf(stdout, "=== BIJIH OFFLINE DEMO (seed=%d) ===\n", *seed)
-		fmt.Fprintf(stdout, "Baseline Nominal Shift (%s): Health=%d/100 | Alerts=%d | CuRecovery=%.2f%%\n\n",
-			nominalRun.RunID, nominalRun.HealthScore, len(nominalRun.Alerts),
-			domain.BpsToPercent(nominalRun.Reconciliation.CuRecoveryBps))
-		textOut, err := report.FormatText(faultRun)
-		if err != nil {
-			fmt.Fprintf(stderr, "format text: %v\n", err)
-			return 1
-		}
-		fmt.Fprint(stdout, string(textOut))
-		diffOut, err := report.FormatDiffText(diffRep)
-		if err != nil {
-			fmt.Fprintf(stderr, "format diff: %v\n", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "\n%s", string(diffOut))
+		fmt.Fprintf(stderr, "unsupported format %q (expected text|json|markdown)\n", *format)
+		return 2
 	}
 	return 0
 }
@@ -338,7 +341,8 @@ func cmdReconcile(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if strings.EqualFold(*format, "json") {
+	switch strings.ToLower(strings.TrimSpace(*format)) {
+	case "json":
 		raw, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {
 			fmt.Fprintf(stderr, "marshal json: %v\n", err)
@@ -346,6 +350,10 @@ func cmdReconcile(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, string(raw))
 		return 0
+	case "text", "":
+	default:
+		fmt.Fprintf(stderr, "unsupported format %q (expected text|json)\n", *format)
+		return 2
 	}
 
 	fmt.Fprintf(stdout, "Metallurgical & Haulage Reconciliation — %s\n", rep.ShiftID)
@@ -642,6 +650,9 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

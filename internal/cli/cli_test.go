@@ -121,3 +121,38 @@ func TestCLIRulesReconcileAndBench(t *testing.T) {
 		t.Fatalf("expected bench output file: %v", err)
 	}
 }
+
+func TestCLIPathTraversalRejectionAndDemoRerunCleanliness(t *testing.T) {
+	dir := t.TempDir()
+
+	// H1 regression: malicious --run-id must be rejected BEFORE creating or truncating any WAL file.
+	sentinel := filepath.Join(dir, "outside.wal")
+	if err := os.WriteFile(sentinel, []byte("precious-data"), 0o644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{
+		"ingest", "--scenario", "nominal", "--data-dir", filepath.Join(dir, "store"),
+		"--run-id", "../../outside",
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit code for path traversal run_id")
+	}
+	got, err := os.ReadFile(sentinel)
+	if err != nil || string(got) != "precious-data" {
+		t.Fatalf("sentinel file modified or truncated: err=%v content=%q", err, string(got))
+	}
+
+	// M1 regression: running `bijih demo --data-dir` twice with the same seed must keep nominal shift clean (0 alerts).
+	demoDir := filepath.Join(dir, "demo-rerun")
+	for pass := 1; pass <= 2; pass++ {
+		stdout.Reset()
+		stderr.Reset()
+		if c := Run(context.Background(), []string{"demo", "--data-dir", demoDir, "--seed", "42"}, &stdout, &stderr); c != 0 {
+			t.Fatalf("demo pass %d failed with %d: %s", pass, c, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "Baseline Nominal Shift (demo-nominal-s42): Health=100/100 | Alerts=0") {
+			t.Fatalf("demo pass %d nominal shift polluted:\n%s", pass, stdout.String())
+		}
+	}
+}

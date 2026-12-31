@@ -52,14 +52,16 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 	if shiftID == "" {
 		shiftID = fmt.Sprintf("SHIFT-%s", now.Format("20060102-150405"))
 	}
-	runID := in.RunID
+	runID := strings.TrimSpace(in.RunID)
 	if runID == "" {
-		scenarioSlug := strings.ReplaceAll(in.Scenario, "_", "-")
-		if scenarioSlug == "" {
-			scenarioSlug = "ingest"
-		}
+		scenarioSlug := sanitizeScenarioSlug(in.Scenario)
 		runID = fmt.Sprintf("%s-%s", scenarioSlug, domain.DeterministicID("run", shiftID, in.Scenario, fmt.Sprintf("%d", in.Seed), now.Format(time.RFC3339Nano))[4:])
 	}
+	safeRunID, err := store.SanitizeRunID(runID)
+	if err != nil {
+		return domain.ShiftRun{}, fmt.Errorf("invalid run_id: %w", err)
+	}
+	runID = safeRunID
 
 	walDir := in.WALDir
 	cleanupWAL := false
@@ -80,6 +82,9 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 	}
 
 	walPath := filepath.Join(walDir, runID+".wal")
+	if err := os.Remove(walPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return domain.ShiftRun{}, fmt.Errorf("reset existing wal spool: %w", err)
+	}
 	sp, _, err := spool.Open(walPath)
 	if err != nil {
 		return domain.ShiftRun{}, fmt.Errorf("open wal spool: %w", err)
@@ -214,4 +219,22 @@ func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note s
 		return domain.WorkOrder{}, err
 	}
 	return updated, nil
+}
+
+func sanitizeScenarioSlug(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < 24; i++ {
+		c := raw[i]
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
+			b.WriteByte(c)
+		case c == '_' || c == '-':
+			b.WriteByte('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "ingest"
+	}
+	return strings.ToLower(slug)
 }
