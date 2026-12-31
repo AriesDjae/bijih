@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -79,10 +80,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/diff", s.handleDiff)
 	mux.HandleFunc("POST /api/runs/{id}/workorders/{orderId}/action", s.handleWorkOrderAction)
 
+	csrf := http.NewCrossOriginProtection()
+	protected := csrf.Handler(mux)
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.requestsTotal.Add(1)
 		applySecurityHeaders(w.Header())
-		mux.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }
 
@@ -163,7 +167,7 @@ func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 	}
 	runs, err := s.store.ListRuns()
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not_ready", "error": err.Error()})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not_ready", "error": "store unavailable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "runs": len(runs)})
@@ -242,7 +246,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, _ *http.Request) {
 	}
 	runs, err := s.store.ListRuns()
 	if err != nil {
-		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
+		writeErrorJSON(w, http.StatusInternalServerError, "failed to list shift runs")
 		return
 	}
 	writeJSON(w, http.StatusOK, runs)
@@ -314,7 +318,7 @@ func (s *Server) handleExportRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
+		writeErrorJSON(w, http.StatusInternalServerError, "failed to format export")
 		return
 	}
 
@@ -359,6 +363,12 @@ type workOrderActionRequest struct {
 }
 
 func (s *Server) handleWorkOrderAction(w http.ResponseWriter, r *http.Request) {
+	mediaType, _, ctErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if ctErr != nil || mediaType != "application/json" {
+		writeErrorJSON(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return
+	}
+
 	safeRunID, err := store.SanitizeRunID(r.PathValue("id"))
 	if err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, err.Error())
@@ -419,6 +429,10 @@ func (s *Server) handleWorkOrderAction(w http.ResponseWriter, r *http.Request) {
 	wo, err := s.onWorkOrder(safeRunID, orderID, action, actor, note)
 	if err != nil {
 		status := classifyActionError(err)
+		if status == http.StatusInternalServerError {
+			writeErrorJSON(w, status, "internal error applying work order action")
+			return
+		}
 		writeErrorJSON(w, status, err.Error())
 		return
 	}
@@ -428,11 +442,11 @@ func (s *Server) handleWorkOrderAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrInvalidRunID):
-		writeErrorJSON(w, http.StatusBadRequest, err.Error())
+		writeErrorJSON(w, http.StatusBadRequest, "invalid run_id")
 	case errors.Is(err, store.ErrNotFound):
-		writeErrorJSON(w, http.StatusNotFound, err.Error())
+		writeErrorJSON(w, http.StatusNotFound, "run not found")
 	default:
-		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
+		writeErrorJSON(w, http.StatusInternalServerError, "internal storage error")
 	}
 }
 
@@ -454,6 +468,6 @@ func classifyActionError(err error) int {
 		strings.Contains(lower, "closed"), strings.Contains(lower, "rejected"):
 		return http.StatusConflict
 	default:
-		return http.StatusConflict
+		return http.StatusInternalServerError
 	}
 }

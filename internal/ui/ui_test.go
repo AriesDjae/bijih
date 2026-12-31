@@ -199,7 +199,7 @@ func setupTestServer(t *testing.T) (*Server, *store.Store) {
 						wo.Status = domain.WorkOrderClosed
 						wo.DecisionNote = note
 					case "reject":
-						if wo.Status == domain.WorkOrderClosed || wo.Status == domain.WorkOrderDispatched {
+						if wo.Status != domain.WorkOrderDraft {
 							return fmt.Errorf("cannot reject work order in status %s", wo.Status)
 						}
 						wo.Status = domain.WorkOrderRejected
@@ -467,14 +467,39 @@ func TestUIExportFormats(t *testing.T) {
 	}
 }
 
+func postJSON(target, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
 func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 	srv, _ := setupTestServer(t)
 	h := srv.Handler()
 
-	// 1. Invalid action -> 400
+	// 0a. Missing or non-JSON Content-Type -> 415 Unsupported Media Type
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"explode","actor":"ops"}`))
+		strings.NewReader(`{"action":"approve","actor":"ops"}`))
+	req.Header.Set("Content-Type", "text/plain")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain POST status = %d, want 415; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 0b. Cross-origin CSRF POST -> 403 Forbidden
+	rec = httptest.NewRecorder()
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"approve","actor":"ops"}`)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://evil.example")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1. Invalid action -> 400
+	rec = httptest.NewRecorder()
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"explode","actor":"ops"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid action status = %d, want 400; body=%s", rec.Code, rec.Body.String())
@@ -482,8 +507,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 2. Dispatch before approve -> 409 Conflict
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"dispatch","actor":"planner-1"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"dispatch","actor":"planner-1"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("dispatch before approve status = %d, want 409; body=%s", rec.Code, rec.Body.String())
@@ -491,8 +515,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 3. Approve -> 200 OK
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"approve","actor":"planner-1","note":"Verified by pit superintendent"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"approve","actor":"planner-1","note":"Verified by pit superintendent"}`)
 	h.ServeHTTP(rec, req)
 	assertSecurityHeaders(t, rec.Result(), req.URL.Path)
 	if rec.Code != http.StatusOK {
@@ -508,8 +531,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 4. Dispatch after approve -> 200 OK
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"dispatch","actor":"planner-1","note":"Sent to SAP PM"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"dispatch","actor":"planner-1","note":"Sent to SAP PM"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dispatch status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -524,8 +546,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 5. Close after dispatch -> 200 OK
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"close","actor":"planner-1","note":"Completed in shift"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"close","actor":"planner-1","note":"Completed in shift"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("close status = %d, want 200; body=%s", rec.Code, rec.Body.String())
@@ -533,8 +554,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 6. Reject after close -> 409 Conflict
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
-		strings.NewReader(`{"action":"reject","actor":"planner-1"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-001/action", `{"action":"reject","actor":"planner-1"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("reject after close status = %d, want 409; body=%s", rec.Code, rec.Body.String())
@@ -542,8 +562,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 
 	// 7. Unknown work order -> 404 Not Found
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-999/action",
-		strings.NewReader(`{"action":"approve","actor":"planner-1"}`))
+	req = postJSON("/api/runs/run-latest/workorders/WO-999/action", `{"action":"approve","actor":"planner-1"}`)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown work order status = %d, want 404; body=%s", rec.Code, rec.Body.String())
@@ -554,6 +573,7 @@ func TestUIWorkOrderActionsAndErrors(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/api/runs/run-latest/workorders/WO-001/action",
 		bytes.NewBufferString(oversized))
+	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body status = %d, want 413; body=%s", rec.Code, rec.Body.String())

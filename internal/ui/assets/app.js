@@ -77,6 +77,7 @@
       case 'HEALTHY':
         return 'badge badge-ok';
       case 'WARNING':
+      case 'STALE':
         return 'badge badge-warn';
       case 'CRITICAL':
         return 'badge badge-crit';
@@ -405,7 +406,7 @@
     addKV(haulDL, 'Pit Dispatch Ore', formatInt(rec.pit_dispatch_ore_kg) + ' kg');
     addKV(haulDL, 'Crusher Belt Scale', formatInt(rec.crusher_belt_scale_ore_kg) + ' kg');
     addKV(haulDL, 'Haulage Variance', formatInt(rec.haulage_variance_kg) + ' kg');
-    addKV(haulDL, 'Variance (%)', formatSignedBps(rec.haulage_variance_bps));
+    addKV(haulDL, 'Variance (%)', bpsToPct(rec.haulage_variance_bps));
     haulCard.appendChild(haulDL);
     container.appendChild(haulCard);
 
@@ -513,7 +514,7 @@
         { action: 'approve', label: 'Approve', cls: 'btn btn-sm btn-approve', enabled: wo.status === 'DRAFT' },
         { action: 'dispatch', label: 'Dispatch', cls: 'btn btn-sm btn-dispatch', enabled: wo.status === 'APPROVED' },
         { action: 'close', label: 'Close', cls: 'btn btn-sm btn-close', enabled: wo.status === 'DISPATCHED' },
-        { action: 'reject', label: 'Reject', cls: 'btn btn-sm btn-reject', enabled: wo.status === 'DRAFT' || wo.status === 'APPROVED' },
+        { action: 'reject', label: 'Reject', cls: 'btn btn-sm btn-reject', enabled: wo.status === 'DRAFT' },
       ];
       buttons.forEach(function (cfg) {
         const b = el('button', cfg.cls, cfg.label);
@@ -649,7 +650,7 @@
       state.runs = Array.isArray(runs) ? runs : [];
       populateRunSelectors(state.runs);
       if (state.runs.length === 0) {
-        document.getElementById('run-meta').textContent = 'No shift runs persisted yet. Run `bijih simulate` to evaluate a shift.';
+        document.getElementById('run-meta').textContent = 'No shift runs persisted yet. Run `bijih demo` or `bijih ingest` to evaluate a shift.';
         setExportLinks('');
         return;
       }
