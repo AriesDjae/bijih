@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bijih — Mining &amp; Smelter OT/IT Operations Console</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">BJ</div>
+      <div>
+        <h1 class="brand-title">BIJIH OT/IT CONTROL CONSOLE</h1>
+        <p class="brand-sub">Open-Pit Telemetry Gateway &middot; Predictive Maintenance &middot; SAP PM Outbox &middot; Mass Balance</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <label class="control-group" for="run-select">
+        <span class="control-label">Shift Run</span>
+        <select id="run-select" class="select-input" aria-label="Select shift run"></select>
+      </label>
+      <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+      <span id="audit-badge" class="badge badge-neutral">AUDIT: --</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="run-meta-bar" aria-label="Shift metadata and exports">
+      <div id="run-meta" class="run-meta-text">Loading shift telemetry snapshots...</div>
+      <div class="export-bar" aria-label="Export current shift report">
+        <span class="export-label">Export:</span>
+        <a id="export-csv" class="btn btn-export" href="#">CSV</a>
+        <a id="export-json" class="btn btn-export" href="#">JSON</a>
+        <a id="export-sarif" class="btn btn-export" href="#">SARIF</a>
+        <a id="export-md" class="btn btn-export" href="#">Markdown</a>
+        <a id="export-txt" class="btn btn-export" href="#">Text</a>
+      </div>
+    </section>
+
+    <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+    <section class="kpi-grid" aria-label="Shift key performance indicators">
+      <article class="kpi-card">
+        <span class="kpi-label">Site Health Score</span>
+        <strong id="kpi-health" class="kpi-value">--</strong>
+        <span id="kpi-health-sub" class="kpi-sub">Target &ge; 85/100</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Active Assets</span>
+        <strong id="kpi-assets" class="kpi-value">--</strong>
+        <span id="kpi-assets-sub" class="kpi-sub">Open-Pit &rarr; Smelter</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Open Critical Alerts</span>
+        <strong id="kpi-critical" class="kpi-value">--</strong>
+        <span id="kpi-critical-sub" class="kpi-sub">Total alerts: --</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Cu Recovery</span>
+        <strong id="kpi-recovery" class="kpi-value">--</strong>
+        <span id="kpi-recovery-sub" class="kpi-sub">Target: --</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Mass Balance Closure</span>
+        <strong id="kpi-closure" class="kpi-value">--</strong>
+        <span id="kpi-closure-sub" class="kpi-sub">Status: --</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Spool Replay Integrity</span>
+        <strong id="kpi-spool" class="kpi-value">--</strong>
+        <span id="kpi-spool-sub" class="kpi-sub">Dedup / Replay / Corrupt</span>
+      </article>
+    </section>
+
+    <nav class="tab-bar" role="tablist" aria-label="Operations views">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="assets">Fleet &amp; Plant Health</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="alerts">Active Alerts</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="massbalance">Metallurgical Mass Balance</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="workorders">SAP PM Work Orders</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="diff">Shift Diff Gate</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="audit">Audit Hash Chain</button>
+    </nav>
+
+    <section id="panel-assets" class="panel" role="tabpanel">
+      <div class="panel-header">
+        <h2>Fleet &amp; Plant Health Matrix</h2>
+        <div class="filter-bar">
+          <label class="inline-filter" for="zone-filter">
+            <span>Zone</span>
+            <select id="zone-filter" class="select-input">
+              <option value="all">All Zones</option>
+              <option value="open_pit">Open Pit</option>
+              <option value="crushing">Crushing</option>
+              <option value="concentrator">Concentrator</option>
+              <option value="smelter">Smelter</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Asset ID</th>
+              <th>Equipment</th>
+              <th>Zone</th>
+              <th>Functional Location</th>
+              <th>Status</th>
+              <th>Score</th>
+              <th>Alerts</th>
+              <th>Key Telemetry</th>
+            </tr>
+          </thead>
+          <tbody id="assets-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="panel-alerts" class="panel hidden" role="tabpanel">
+      <div class="panel-header">
+        <h2>Active Deterministic Alerts</h2>
+        <div class="filter-bar">
+          <label class="inline-filter" for="severity-filter">
+            <span>Severity</span>
+            <select id="severity-filter" class="select-input">
+              <option value="ALL">All Severities</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+              <option value="INFO">INFO</option>
+            </select>
+          </label>
+          <input id="alert-search" type="search" class="text-input" placeholder="Filter rule, asset, message..." aria-label="Filter alerts">
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Rule</th>
+              <th>Asset / FLOC</th>
+              <th>Zone</th>
+              <th>Observed vs Threshold</th>
+              <th>Message</th>
+              <th>Recommended Action</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="panel-massbalance" class="panel hidden" role="tabpanel">
+      <div class="panel-header">
+        <h2>Metallurgical Mass Balance &amp; Energy Reconciliation</h2>
+        <span id="mb-status-pill" class="badge badge-neutral">--</span>
+      </div>
+      <div id="massbalance-content" class="mb-grid"></div>
+    </section>
+
+    <section id="panel-workorders" class="panel hidden" role="tabpanel">
+      <div class="panel-header">
+        <h2>SAP PM Work Order Queue (Human-in-the-Loop)</h2>
+        <div class="filter-bar">
+          <label class="inline-filter" for="wo-actor">
+            <span>Actor</span>
+            <input id="wo-actor" type="text" class="text-input" value="control-room-planner" maxlength="120">
+          </label>
+          <label class="inline-filter" for="wo-note">
+            <span>Decision Note</span>
+            <input id="wo-note" type="text" class="text-input" placeholder="Optional shift review note..." maxlength="500">
+          </label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Order ID</th>
+              <th>Status</th>
+              <th>Type / Pri</th>
+              <th>Asset / FLOC</th>
+              <th>Damage</th>
+              <th>Summary</th>
+              <th>ERP Ref</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="workorders-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="panel-diff" class="panel hidden" role="tabpanel">
+      <div class="panel-header">
+        <h2>Baseline vs Candidate Shift Regression Gate</h2>
+        <div class="filter-bar">
+          <label class="inline-filter" for="diff-base">
+            <span>Baseline</span>
+            <select id="diff-base" class="select-input"></select>
+          </label>
+          <label class="inline-filter" for="diff-cand">
+            <span>Candidate</span>
+            <select id="diff-cand" class="select-input"></select>
+          </label>
+          <button id="run-diff-btn" type="button" class="btn btn-primary">Compare Shifts</button>
+        </div>
+      </div>
+      <div id="diff-output" class="diff-container"></div>
+    </section>
+
+    <section id="panel-audit" class="panel hidden" role="tabpanel">
+      <div class="panel-header">
+        <h2>SHA-256 Governance Audit Hash Chain</h2>
+        <span id="audit-chain-pill" class="badge badge-neutral">--</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>Timestamp (UTC)</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Target</th>
+              <th>Detail</th>
+              <th>Prev Hash</th>
+              <th>Entry Hash</th>
+            </tr>
+          </thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
