@@ -1,0 +1,12 @@
+{
+  "name": "Bijih (Go 1.27 Zero-Dependency Mining OT-IT Engine)",
+  "image": "mcr.microsoft.com/devcontainers/go:1.27-bookworm",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go"
+      ]
+    }
+  },
+  "postCreateCommand": "go version && go test ./..."
+}
