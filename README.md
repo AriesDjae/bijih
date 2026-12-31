@@ -81,18 +81,18 @@ flowchart TB
 
 ## Measured Offline Benchmarks
 
-Measured locally via `bijih bench --out bench/REPORT.md` on `go1.27.4` (`windows/amd64`, 24 logical CPUs, `CGO_ENABLED=0` static binary = **7.20 MiB** / `7,549,952` bytes). Full environment & reproduction output in [`bench/REPORT.md`](./bench/REPORT.md):
+Measured locally via `bijih bench --out bench/REPORT.md` on `go1.27.4` (`windows/amd64`, 24 logical CPUs, `CGO_ENABLED=0` static binary = **7.21 MiB** / `7,560,704` bytes). Full environment & reproduction output in [`bench/REPORT.md`](./bench/REPORT.md):
 
 | Benchmark | Measured Result |
 | --- | ---: |
-| End-to-End OT Ingest + CRC32C WAL + Dedup + Rules (`25,000` unique + `2,500` dupes) | **329.1 ms** (**83,550 frames/s**) |
+| End-to-End OT Ingest + CRC32C WAL + Dedup + Rules (`25,000` unique + `2,500` dupes) | **333.0 ms** (**82,588 frames/s**) |
 | Idempotent Duplicate Rejection | **2,500 / 2,500 dropped** |
-| Crash & Torn-Write WAL Recovery (`10,000` frames + injected corrupt tail) | **10,000 / 10,000 recovered** in **137.36 ms** |
+| Crash & Torn-Write WAL Recovery (`10,000` frames + injected corrupt tail) | **10,000 / 10,000 recovered** in **158.10 ms** |
 | Multi-Seed Nominal Shifts (`5` seeds) False Alarms | **0** |
 | Multi-Seed Fault Shifts (`5` seeds, `BIJIH001`–`BIJIH016`) Planted Fault Recall | **80 / 80 (100.0%)** |
 | SAP PM Governance SHA-256 Audit Chains Valid | **5 / 5** |
-| Exact Integer Mass-Balance Reconciliation (`10,000` shifts) | **60.23 ms** (**166,023 ops/s**) |
-| Runtime Memory Snapshot (`HeapAlloc` / `Sys`) | **3.03 MiB / 49.19 MiB** |
+| Exact Integer Mass-Balance Reconciliation (`10,000` shifts) | **63.58 ms** (**157,279 ops/s**) |
+| Runtime Memory Snapshot (`HeapAlloc` / `Sys`) | **1.34 MiB / 36.95 MiB** |
 
 ---
 
