@@ -138,7 +138,7 @@ func FormatText(run domain.ShiftRun) ([]byte, error) {
 			bal = "BALANCED"
 		}
 		fmt.Fprintf(&buf, "  Status             : %s\n", bal)
-		fmt.Fprintf(&buf, "  Pit vs Belt Scale  : %d kg vs %d kg (variance %+d kg / %+.2f%%)\n",
+		fmt.Fprintf(&buf, "  Pit vs Belt Scale  : %d kg vs %d kg (variance %+d kg / %.2f%%)\n",
 			rec.PitDispatchOreKg, rec.CrusherBeltScaleOreKg,
 			rec.HaulageVarianceKg, domain.BpsToPercent(rec.HaulageVarianceBps))
 		fmt.Fprintf(&buf, "  Cu Recovery        : %.2f%% (target %.2f%%) | Smelter %.2f%%\n",
@@ -271,7 +271,7 @@ func FormatMarkdown(run domain.ShiftRun) ([]byte, error) {
 		fmt.Fprintf(&buf, "| Reconciliation Status | **%s** |\n", bal)
 		fmt.Fprintf(&buf, "| Pit Dispatch Ore | %d kg |\n", rec.PitDispatchOreKg)
 		fmt.Fprintf(&buf, "| Crusher Belt Scale Ore | %d kg |\n", rec.CrusherBeltScaleOreKg)
-		fmt.Fprintf(&buf, "| Haulage Variance | %+d kg (%+.2f%%) |\n", rec.HaulageVarianceKg, domain.BpsToPercent(rec.HaulageVarianceBps))
+		fmt.Fprintf(&buf, "| Haulage Variance | %+d kg (%.2f%%) |\n", rec.HaulageVarianceKg, domain.BpsToPercent(rec.HaulageVarianceBps))
 		fmt.Fprintf(&buf, "| Concentrator Cu Recovery | %.2f%% (target %.2f%%) |\n", domain.BpsToPercent(rec.CuRecoveryBps), domain.BpsToPercent(rec.TargetRecoveryBps))
 		fmt.Fprintf(&buf, "| Smelter Recovery | %.2f%% |\n", domain.BpsToPercent(rec.SmelterRecoveryBps))
 		fmt.Fprintf(&buf, "| Closure Error | %.2f%% (%d bps) |\n", domain.BpsToPercent(rec.ClosureErrorBps), rec.ClosureErrorBps)

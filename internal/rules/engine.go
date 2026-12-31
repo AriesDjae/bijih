@@ -302,7 +302,8 @@ func (e *Engine) EvaluateStream(frames []domain.TelemetryFrame, duplicatesDroppe
 		}
 
 		// BIJIH008: SAG Mill Specific Energy Anomaly
-		if isFinitePtr(f.PowerMW) && isFinitePtr(f.ThroughputTph) && *f.ThroughputTph > sagMinThroughputTph {
+		if (st.asset.Kind == domain.AssetSAGMill || f.AssetKind == domain.AssetSAGMill) &&
+			isFinitePtr(f.PowerMW) && isFinitePtr(f.ThroughputTph) && *f.ThroughputTph > sagMinThroughputTph {
 			baseline := st.asset.BaselineKWhPerT
 			if baseline <= 0 {
 				baseline = defaultBaselineKWhPerT
@@ -389,10 +390,13 @@ func (e *Engine) EvaluateStream(frames []domain.TelemetryFrame, duplicatesDroppe
 				if last.ShiftID != "" {
 					shiftID = last.ShiftID
 				}
-				if last.Zone != "" {
-					zone = last.Zone
-				}
 				ts = last.Timestamp
+				for _, f := range sorted {
+					if f.BufferedReplay && f.Zone != "" {
+						zone = f.Zone
+						break
+					}
+				}
 			}
 			assetID := "OT-GATEWAY"
 			eventID := fmt.Sprintf("dup-burst-%d", duplicatesDropped)

@@ -208,7 +208,7 @@ func FormatSARIF(run domain.ShiftRun, catalog []domain.RuleMeta) ([]byte, error)
 					Driver: sarifDriver{
 						Name:           "Bijih",
 						InformationURI: "https://github.com/AriesDjae/bijih",
-						Version:        "1.0.0",
+						Version:        "0.1.0",
 						Rules:          rules,
 					},
 				},
