@@ -183,11 +183,11 @@ type MassBalanceInput struct {
 	PitDispatchOreKg         int64     `json:"pit_dispatch_ore_kg"`
 	CrusherBeltScaleOreKg    int64     `json:"crusher_belt_scale_ore_kg"`
 	ConcentratorFeedOreKg    int64     `json:"concentrator_feed_ore_kg"`
-	FeedCuGradePPM           int64     `json:"feed_cu_grade_ppm"`        // e.g. 5800 ppm = 0.58% Cu
+	FeedCuGradePPM           int64     `json:"feed_cu_grade_ppm"` // e.g. 5800 ppm = 0.58% Cu
 	ConcentrateMassKg        int64     `json:"concentrate_mass_kg"`
 	ConcentrateCuGradePPM    int64     `json:"concentrate_cu_grade_ppm"` // e.g. 265000 ppm = 26.50% Cu
 	TailingMassKg            int64     `json:"tailing_mass_kg"`
-	TailingCuGradePPM        int64     `json:"tailing_cu_grade_ppm"`     // e.g. 700 ppm = 0.07% Cu
+	TailingCuGradePPM        int64     `json:"tailing_cu_grade_ppm"` // e.g. 700 ppm = 0.07% Cu
 	SmelterFeedConcentrateKg int64     `json:"smelter_feed_concentrate_kg"`
 	SmelterCathodeCuKg       int64     `json:"smelter_cathode_cu_kg"`
 	TargetRecoveryBps        int64     `json:"target_recovery_bps"` // e.g. 8800 = 88.00%

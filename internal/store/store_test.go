@@ -105,6 +105,13 @@ func TestSanitizeRunID(t *testing.T) {
 		"run:01",
 		"run;drop",
 		"run\x00id",
+		".hidden",
+		"trailing.",
+		"CON",
+		"nul",
+		"aux.1",
+		"COM1",
+		"lpt9.json",
 		strings.Repeat("a", 81),
 	}
 	for _, id := range invalid {

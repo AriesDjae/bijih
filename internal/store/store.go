@@ -50,14 +50,17 @@ type Store struct {
 	index     map[string]RunSummary
 }
 
-// SanitizeRunID validates that id strictly matches [A-Za-z0-9._-]{1,80} and rejects
-// path traversal patterns (., .., /, \).
+// SanitizeRunID validates that id strictly matches [A-Za-z0-9._-]{1,80}, rejects
+// path traversal patterns (., .., /, \), leading/trailing dots, and Windows reserved device names.
 func SanitizeRunID(id string) (string, error) {
 	if len(id) == 0 || len(id) > maxRunIDLength {
 		return "", fmt.Errorf("%w: length must be 1..%d", ErrInvalidRunID, maxRunIDLength)
 	}
 	if id == "." || strings.Contains(id, "..") || strings.ContainsAny(id, `/\`) {
 		return "", fmt.Errorf("%w: path traversal characters rejected", ErrInvalidRunID)
+	}
+	if id[0] == '.' || id[len(id)-1] == '.' {
+		return "", fmt.Errorf("%w: leading or trailing dot rejected", ErrInvalidRunID)
 	}
 	for i := 0; i < len(id); i++ {
 		b := id[i]
@@ -69,10 +72,28 @@ func SanitizeRunID(id string) (string, error) {
 			return "", fmt.Errorf("%w: disallowed character %q", ErrInvalidRunID, b)
 		}
 	}
+	if isWindowsReservedName(id) {
+		return "", fmt.Errorf("%w: reserved device name rejected", ErrInvalidRunID)
+	}
 	if filepath.Base(id) != id || filepath.Clean(id) != id {
 		return "", fmt.Errorf("%w: non-canonical path", ErrInvalidRunID)
 	}
 	return id, nil
+}
+
+func isWindowsReservedName(id string) bool {
+	base := id
+	if idx := strings.IndexByte(base, '.'); idx >= 0 {
+		base = base[:idx]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	default:
+		return false
+	}
 }
 
 // Open initializes or reopens a file-backed Store in dir, creating directories as needed

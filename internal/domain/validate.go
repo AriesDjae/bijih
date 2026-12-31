@@ -68,6 +68,12 @@ func ValidateMassBalanceInput(in MassBalanceInput) error {
 			return fmt.Errorf("%s out of range [0, 1000000]: %d", name, ppm)
 		}
 	}
+	if in.TargetRecoveryBps < 0 || in.TargetRecoveryBps > 10_000 {
+		return fmt.Errorf("target_recovery_bps out of range [0, 10000]: %d", in.TargetRecoveryBps)
+	}
+	if in.BaselineFuelLPerKtKmBps < 0 {
+		return fmt.Errorf("baseline_fuel_l_per_kt_km_bps cannot be negative: %d", in.BaselineFuelLPerKtKmBps)
+	}
 	return nil
 }
 
