@@ -284,8 +284,23 @@ func cmdIngest(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "parse NDJSON telemetry: %v\n", err)
 			return 1
 		}
+		defaultCatalog := sim.DefaultAssets()
+		catalogByID := make(map[string]domain.Asset, len(defaultCatalog))
+		for _, a := range defaultCatalog {
+			catalogByID[a.ID] = a
+		}
+		for i := range frames {
+			if meta, ok := catalogByID[frames[i].AssetID]; ok {
+				if frames[i].AssetKind == "" {
+					frames[i].AssetKind = meta.Kind
+				}
+				if frames[i].Zone == "" {
+					frames[i].Zone = meta.Zone
+				}
+			}
+		}
 		pipeIn.Scenario = "ndjson_ingest"
-		pipeIn.Assets = sim.DefaultAssets()
+		pipeIn.Assets = assetsForFrames(frames, defaultCatalog)
 		pipeIn.Frames = frames
 		pipeIn.ExpectAllAssets = false
 	} else {
@@ -779,7 +794,7 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			run, err := EvaluateAndSpool(PipelineInput{
 				ShiftID:         shiftID,
 				Scenario:        scenario,
-				Assets:          defaultAssets,
+				Assets:          assetsForFrames(frames, defaultAssets),
 				Frames:          frames,
 				WALDir:          filepath.Join(*dataDir, "wal"),
 				ExpectAllAssets: false,
@@ -795,6 +810,7 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			return run, nil
 		},
 	})
+	defer srv.Wait()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -812,20 +828,41 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	serveExited := make(chan struct{})
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-sigCtx.Done()
-		logger.Info("shutting down server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
+		defer close(shutdownDone)
+		select {
+		case <-sigCtx.Done():
+			logger.Info("shutting down server")
+			// Close gateway first so /api/live/stream SSE subscribers unblock immediately.
+			_ = gw.Close()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+				logger.Warn("http server shutdown error", "err", err)
+			}
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				logger.Warn("ui server shutdown drain error", "err", err)
+			}
+		case <-serveExited:
+		}
 	}()
 
 	logger.Info("Bijih Operations Console listening", "addr", ln.Addr().String(), "data_dir", *dataDir)
 	fmt.Fprintf(stdout, "Bijih Operations Console listening on http://%s (data-dir=%s)\n", ln.Addr().String(), *dataDir)
-	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Error("server error", "err", err)
+	serveErr := httpSrv.Serve(ln)
+	close(serveExited)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		<-shutdownDone
+		_ = gw.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(shutdownCtx)
+		cancel()
+		logger.Error("server error", "err", serveErr)
 		return 1
 	}
+	<-shutdownDone
 	return 0
 }
 

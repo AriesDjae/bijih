@@ -31,6 +31,13 @@ type DeliveryProgress struct {
 	ExternalERPOrderID string                 `json:"external_erp_order_id,omitempty"`
 }
 
+// DeliveryOutcome captures the result of an out-of-lock SAP PM OData delivery attempt sequence.
+type DeliveryOutcome struct {
+	ExternalERPOrderID string
+	Attempts           int
+	Err                error
+}
+
 // Outbox manages SAP PM-style maintenance work orders with human-in-the-loop
 // state transitions and an immutable SHA-256 hash-chained audit trail.
 type Outbox struct {
@@ -186,9 +193,22 @@ func (o *Outbox) Approve(orderID, actor, note string, now time.Time) (domain.Wor
 // MarkDelivering transitions a work order from APPROVED or FAILED_DLQ to DELIVERING,
 // enforcing P1 Separation of Duties against the approving actor.
 func (o *Outbox) MarkDelivering(orderID, actor, role string, now time.Time) (domain.WorkOrder, error) {
+	wo, _, err := o.markDelivering(orderID, actor, role, true, true, false, now)
+	return wo, err
+}
+
+// BeginDelivery executes Phase 1 of a transactional 3-phase SAP delivery: it validates the
+// source status (APPROVED for dispatch, FAILED_DLQ for replay_dlq) and P1 Separation of Duties,
+// transitions the work order to DELIVERING, appends a WORK_ORDER_DELIVERING audit entry, and
+// returns the work-order snapshot and prior status so Phase 2 can run without holding store locks.
+func (o *Outbox) BeginDelivery(orderID, actor, role string, fromDLQOnly bool, now time.Time) (domain.WorkOrder, domain.WorkOrderStatus, error) {
+	return o.markDelivering(orderID, actor, role, !fromDLQOnly, fromDLQOnly, true, now)
+}
+
+func (o *Outbox) markDelivering(orderID, actor, role string, allowApproved, allowDLQ, strictActionErr bool, now time.Time) (domain.WorkOrder, domain.WorkOrderStatus, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
-		return domain.WorkOrder{}, errors.New("actor is required to dispatch work order")
+		return domain.WorkOrder{}, "", errors.New("actor is required to dispatch work order")
 	}
 	role = strings.TrimSpace(role)
 
@@ -197,13 +217,24 @@ func (o *Outbox) MarkDelivering(orderID, actor, role string, now time.Time) (dom
 
 	wo, ok := o.orders[orderID]
 	if !ok {
-		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+		return domain.WorkOrder{}, "", fmt.Errorf("work order %q not found", orderID)
 	}
-	if wo.Status != domain.WorkOrderApproved && wo.Status != domain.WorkOrderDLQ {
-		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot mark delivering from status %s", wo.ID, wo.Status)
+	allowed := (allowApproved && wo.Status == domain.WorkOrderApproved) ||
+		(allowDLQ && wo.Status == domain.WorkOrderDLQ)
+	if !allowed {
+		if strictActionErr {
+			if allowDLQ && !allowApproved {
+				return domain.WorkOrder{}, "", fmt.Errorf("illegal transition for %s: cannot replay DLQ from status %s", wo.ID, wo.Status)
+			}
+			if wo.Status == domain.WorkOrderDelivering {
+				return domain.WorkOrder{}, "", fmt.Errorf("illegal transition for %s: delivery already in flight (status %s)", wo.ID, wo.Status)
+			}
+			return domain.WorkOrder{}, "", fmt.Errorf("illegal transition for %s: cannot dispatch from status %s", wo.ID, wo.Status)
+		}
+		return domain.WorkOrder{}, "", fmt.Errorf("illegal transition for %s: cannot mark delivering from status %s", wo.ID, wo.Status)
 	}
 	if err := checkP1SeparationOfDuties(wo, actor, "dispatched"); err != nil {
-		return domain.WorkOrder{}, err
+		return domain.WorkOrder{}, "", err
 	}
 
 	prev := wo.Status
@@ -221,7 +252,164 @@ func (o *Outbox) MarkDelivering(orderID, actor, role string, now time.Time) (dom
 		wo.ID,
 		formatTransitionDetail(prev, domain.WorkOrderDelivering, wo.ExternalERPOrderID, role, ""),
 	)
-	return wo, nil
+	return wo, prev, nil
+}
+
+// DeliverToSAP performs SAP PM OData notification delivery with exponential backoff retries
+// (up to 3 attempts), invoking onProgress after each attempt. It holds no outbox or store locks.
+func DeliverToSAP(
+	ctx context.Context,
+	sap *MockSAPServer,
+	wo domain.WorkOrder,
+	onProgress func(DeliveryProgress),
+) DeliveryOutcome {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sap == nil {
+		sap = NewMockSAPServer()
+	}
+
+	var (
+		sapID    string
+		lastErr  error
+		attempts int
+	)
+	for attempt := 1; attempt <= maxDeliveryAttempt; attempt++ {
+		attempts = attempt
+		id, err := DeliverNotification(ctx, sap, wo)
+		if err == nil {
+			sapID = id
+			lastErr = nil
+			if onProgress != nil {
+				onProgress(DeliveryProgress{
+					OrderID:            wo.ID,
+					Attempt:            attempt,
+					MaxAttempts:        maxDeliveryAttempt,
+					Status:             domain.WorkOrderDispatched,
+					ExternalERPOrderID: sapID,
+				})
+			}
+			break
+		}
+		lastErr = err
+		progStatus := domain.WorkOrderDelivering
+		if attempt == maxDeliveryAttempt || ctx.Err() != nil {
+			progStatus = domain.WorkOrderDLQ
+		}
+		if onProgress != nil {
+			onProgress(DeliveryProgress{
+				OrderID:     wo.ID,
+				Attempt:     attempt,
+				MaxAttempts: maxDeliveryAttempt,
+				Status:      progStatus,
+				Error:       err.Error(),
+			})
+		}
+		if attempt == maxDeliveryAttempt || ctx.Err() != nil {
+			break
+		}
+		delay := backoffBase << (attempt - 1)
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			lastErr = ctx.Err()
+			return DeliveryOutcome{
+				Attempts: attempts,
+				Err:      lastErr,
+			}
+		}
+	}
+	return DeliveryOutcome{
+		ExternalERPOrderID: sapID,
+		Attempts:           attempts,
+		Err:                lastErr,
+	}
+}
+
+// CompleteDelivery executes Phase 3 of a transactional 3-phase SAP delivery: it verifies the
+// work order is still in DELIVERING status, finalizes it to DISPATCHED or FAILED_DLQ, and
+// appends the corresponding SHA-256 audit entry.
+func (o *Outbox) CompleteDelivery(
+	orderID, actor, role, note string,
+	prevStatus domain.WorkOrderStatus,
+	outcome DeliveryOutcome,
+	now time.Time,
+) (domain.WorkOrder, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return domain.WorkOrder{}, errors.New("actor is required to finalize work order delivery")
+	}
+	role = strings.TrimSpace(role)
+	note = strings.TrimSpace(note)
+	if prevStatus == "" {
+		prevStatus = domain.WorkOrderDelivering
+	}
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.finalizeDeliveryLocked(orderID, actor, role, note, prevStatus, outcome, now)
+}
+
+func (o *Outbox) finalizeDeliveryLocked(
+	orderID, actor, role, note string,
+	prevStatus domain.WorkOrderStatus,
+	outcome DeliveryOutcome,
+	now time.Time,
+) (domain.WorkOrder, error) {
+	cur, ok := o.orders[orderID]
+	if !ok {
+		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+	}
+	// Never revert or overwrite an order whose status changed concurrently (e.g., DISPATCHED or CLOSED).
+	if cur.Status != domain.WorkOrderDelivering {
+		return cur, fmt.Errorf("cannot finalize delivery for %s: status changed concurrently to %s", cur.ID, cur.Status)
+	}
+
+	ts := now.UTC()
+	cur.DispatchedBy = actor
+	cur.DispatcherRole = role
+	if note != "" {
+		cur.DecisionNote = note
+	}
+	cur.DeliveryAttempts += outcome.Attempts
+	cur.LastAttemptAt = ts
+	cur.UpdatedAt = ts
+
+	if outcome.Err == nil {
+		cur.Status = domain.WorkOrderDispatched
+		cur.ExternalERPOrderID = outcome.ExternalERPOrderID
+		cur.LastDeliveryError = ""
+		o.orders[cur.ID] = cur
+		o.appendAuditLocked(
+			ts,
+			actor,
+			"WORK_ORDER_DISPATCHED",
+			cur.ID,
+			formatTransitionDetail(prevStatus, domain.WorkOrderDispatched, cur.ExternalERPOrderID, role, note),
+		)
+		return cur, nil
+	}
+
+	cur.Status = domain.WorkOrderDLQ
+	cur.LastDeliveryError = outcome.Err.Error()
+	o.orders[cur.ID] = cur
+	dlqNote := note
+	if dlqNote == "" {
+		dlqNote = cur.LastDeliveryError
+	} else {
+		dlqNote = dlqNote + "; error=" + cur.LastDeliveryError
+	}
+	o.appendAuditLocked(
+		ts,
+		actor,
+		"WORK_ORDER_DLQ",
+		cur.ID,
+		formatTransitionDetail(prevStatus, domain.WorkOrderDLQ, cur.ExternalERPOrderID, role, dlqNote),
+	)
+	return cur, nil
 }
 
 // DispatchToSAP delivers an APPROVED, DELIVERING, or FAILED_DLQ work order to the mock SAP PM
@@ -240,12 +428,6 @@ func (o *Outbox) DispatchToSAP(
 	}
 	role = strings.TrimSpace(role)
 	note = strings.TrimSpace(note)
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if sap == nil {
-		sap = NewMockSAPServer()
-	}
 
 	o.mu.Lock()
 	wo, ok := o.orders[orderID]
@@ -286,114 +468,14 @@ func (o *Outbox) DispatchToSAP(
 		}
 	}()
 
-	var (
-		sapID    string
-		lastErr  error
-		attempts int
-	)
-	for attempt := 1; attempt <= maxDeliveryAttempt; attempt++ {
-		attempts = attempt
-		id, err := DeliverNotification(ctx, sap, snapshot)
-		if err == nil {
-			sapID = id
-			lastErr = nil
-			if onProgress != nil {
-				onProgress(DeliveryProgress{
-					OrderID:            snapshot.ID,
-					Attempt:            attempt,
-					MaxAttempts:        maxDeliveryAttempt,
-					Status:             domain.WorkOrderDispatched,
-					ExternalERPOrderID: sapID,
-				})
-			}
-			break
-		}
-		lastErr = err
-		progStatus := domain.WorkOrderDelivering
-		if attempt == maxDeliveryAttempt || ctx.Err() != nil {
-			progStatus = domain.WorkOrderDLQ
-		}
-		if onProgress != nil {
-			onProgress(DeliveryProgress{
-				OrderID:     snapshot.ID,
-				Attempt:     attempt,
-				MaxAttempts: maxDeliveryAttempt,
-				Status:      progStatus,
-				Error:       err.Error(),
-			})
-		}
-		if attempt == maxDeliveryAttempt {
-			break
-		}
-		delay := backoffBase << (attempt - 1)
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			lastErr = ctx.Err()
-			attempt = maxDeliveryAttempt
-		}
-		if ctx.Err() != nil && attempt == maxDeliveryAttempt {
-			break
-		}
-	}
+	outcome := DeliverToSAP(ctx, sap, snapshot, onProgress)
 
-	ts := now.UTC()
 	o.mu.Lock()
 	delete(o.inFlight, claimID)
 	released = true
 	defer o.mu.Unlock()
 
-	cur, ok := o.orders[orderID]
-	if !ok {
-		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
-	}
-	// Never revert or overwrite an order whose status changed concurrently (e.g., DISPATCHED or CLOSED).
-	if cur.Status != domain.WorkOrderDelivering {
-		return cur, fmt.Errorf("cannot finalize delivery for %s: status changed concurrently to %s", cur.ID, cur.Status)
-	}
-	cur.DispatchedBy = actor
-	cur.DispatcherRole = role
-	if note != "" {
-		cur.DecisionNote = note
-	}
-	cur.DeliveryAttempts += attempts
-	cur.LastAttemptAt = ts
-	cur.UpdatedAt = ts
-
-	if lastErr == nil {
-		cur.Status = domain.WorkOrderDispatched
-		cur.ExternalERPOrderID = sapID
-		cur.LastDeliveryError = ""
-		o.orders[cur.ID] = cur
-		o.appendAuditLocked(
-			ts,
-			actor,
-			"WORK_ORDER_DISPATCHED",
-			cur.ID,
-			formatTransitionDetail(prevStatus, domain.WorkOrderDispatched, cur.ExternalERPOrderID, role, note),
-		)
-		return cur, nil
-	}
-
-	cur.Status = domain.WorkOrderDLQ
-	cur.LastDeliveryError = lastErr.Error()
-	o.orders[cur.ID] = cur
-	dlqNote := note
-	if dlqNote == "" {
-		dlqNote = cur.LastDeliveryError
-	} else {
-		dlqNote = dlqNote + "; error=" + cur.LastDeliveryError
-	}
-	o.appendAuditLocked(
-		ts,
-		actor,
-		"WORK_ORDER_DLQ",
-		cur.ID,
-		formatTransitionDetail(prevStatus, domain.WorkOrderDLQ, cur.ExternalERPOrderID, role, dlqNote),
-	)
-	return cur, nil
+	return o.finalizeDeliveryLocked(orderID, actor, role, note, prevStatus, outcome, now)
 }
 
 // ReplayDLQ retries SAP PM OData delivery for a work order currently in FAILED_DLQ.

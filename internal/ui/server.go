@@ -17,6 +17,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -100,6 +101,11 @@ type Server struct {
 	deps          ServerDeps
 	assetsFS      fs.FS
 	logger        *slog.Logger
+	ctx           context.Context
+	cancel        context.CancelFunc
+	asyncMu       sync.Mutex
+	shuttingDown  bool
+	asyncWG       sync.WaitGroup
 	asyncSem      chan struct{}
 	metricsCache  atomic.Pointer[metricsSnapshot]
 	requestsTotal atomic.Uint64
@@ -133,14 +139,47 @@ func NewServerWithDeps(deps ServerDeps) *Server {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
+	srvCtx, srvCancel := context.WithCancel(context.Background())
 	s := &Server{
 		deps:     deps,
 		assetsFS: sub,
 		logger:   logger,
+		ctx:      srvCtx,
+		cancel:   srvCancel,
 		asyncSem: make(chan struct{}, maxAsyncDispatches),
 	}
 	s.refreshMetricsCache()
 	return s
+}
+
+// Wait blocks until all tracked async background workers (such as SAP deliveries) finish.
+func (s *Server) Wait() {
+	s.asyncWG.Wait()
+}
+
+// Shutdown cancels the server's lifecycle context and waits for all tracked async background
+// workers to drain, returning ctx.Err() if ctx expires first.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.asyncMu.Lock()
+	s.shuttingDown = true
+	s.cancel()
+	s.asyncMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.asyncWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Handler returns the root http.Handler with CSRF protection, strict security headers,
@@ -195,8 +234,14 @@ func (s *Server) Handler() http.Handler {
 		s.requestsTotal.Add(1)
 		applySecurityHeaders(w.Header())
 		protected.ServeHTTP(w, r)
-		s.observeDuration(time.Since(start))
+		if !isStreamingPath(r.URL.Path) {
+			s.observeDuration(time.Since(start))
+		}
 	})
+}
+
+func isStreamingPath(p string) bool {
+	return p == "/api/live/stream" || strings.HasSuffix(p, "/stream")
 }
 
 func (s *Server) observeDuration(d time.Duration) {
@@ -793,27 +838,29 @@ func (s *Server) executeWorkOrderAction(w http.ResponseWriter, r *http.Request, 
 	onProgress := s.makeSAPProgressCallback(safeRunID)
 
 	if async && (action == "dispatch" || action == "replay_dlq") && s.deps.OnWorkOrderV2 != nil && s.deps.Store != nil {
+		// Guard against spawning tracked workers concurrently with Shutdown().
+		s.asyncMu.Lock()
+		if s.shuttingDown {
+			s.asyncMu.Unlock()
+			writeErrorJSON(w, http.StatusServiceUnavailable, "server is shutting down")
+			return
+		}
 		// Reserve a bounded worker slot before transitioning the persisted order to DELIVERING.
 		select {
 		case s.asyncSem <- struct{}{}:
 		default:
+			s.asyncMu.Unlock()
 			writeErrorJSON(w, http.StatusServiceUnavailable, "too many concurrent SAP deliveries in flight")
 			return
 		}
+		s.asyncWG.Add(1)
+		s.asyncMu.Unlock()
 
+		fromDLQOnly := action == "replay_dlq"
 		var delivering domain.WorkOrder
 		_, err := s.deps.Store.UpdateRun(safeRunID, func(run *domain.ShiftRun) error {
 			ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
-			if action == "replay_dlq" {
-				cur, ok := ob.Get(orderID)
-				if !ok {
-					return fmt.Errorf("work order %q not found", orderID)
-				}
-				if cur.Status != domain.WorkOrderDLQ {
-					return fmt.Errorf("illegal transition for %s: cannot replay DLQ from status %s", cur.ID, cur.Status)
-				}
-			}
-			wo, err := ob.MarkDelivering(orderID, actor, role, time.Now().UTC())
+			wo, _, err := ob.BeginDelivery(orderID, actor, role, fromDLQOnly, time.Now().UTC())
 			if err != nil {
 				return err
 			}
@@ -826,18 +873,40 @@ func (s *Server) executeWorkOrderAction(w http.ResponseWriter, r *http.Request, 
 		})
 		if err != nil {
 			<-s.asyncSem
+			s.asyncWG.Done()
 			s.writeActionError(w, err)
 			return
 		}
 
 		s.refreshMetricsCache()
 		go func() {
+			defer s.asyncWG.Done()
 			defer func() { <-s.asyncSem }()
-			bgCtx, cancel := context.WithTimeout(context.Background(), asyncDispatchTimeout)
+			bgCtx, cancel := context.WithTimeout(s.ctx, asyncDispatchTimeout)
 			defer cancel()
-			// Dispatch from DELIVERING state; ReplayDLQ rejects DELIVERING status.
-			if _, err := s.deps.OnWorkOrderV2(bgCtx, safeRunID, orderID, "dispatch", actor, role, note, onProgress); err != nil {
-				s.logger.Warn("async work order delivery failed", "run_id", safeRunID, "order_id", orderID, "action", action, "err", err)
+
+			// Phase 2 (no store lock held): execute SAP OData delivery with retries.
+			outcome := erp.DeliverToSAP(bgCtx, s.deps.SAP, delivering, onProgress)
+
+			// Phase 3 (brief store lock): finalize to DISPATCHED or FAILED_DLQ and audit.
+			var finalized domain.WorkOrder
+			_, finErr := s.deps.Store.UpdateRun(safeRunID, func(run *domain.ShiftRun) error {
+				ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
+				wo, err := ob.CompleteDelivery(orderID, actor, role, note, domain.WorkOrderDelivering, outcome, time.Now().UTC())
+				if err != nil {
+					return err
+				}
+				finalized = wo
+				run.WorkOrders = ob.List()
+				run.AuditLog = ob.AuditLog()
+				valid, vErr := erp.VerifyAuditChain(run.AuditLog)
+				run.AuditChainValid = vErr == nil && valid
+				return nil
+			})
+			if finErr != nil {
+				s.logger.Warn("async work order delivery finalization failed", "run_id", safeRunID, "order_id", orderID, "action", action, "err", finErr)
+			} else {
+				s.logger.Info("async work order delivery completed", "run_id", safeRunID, "order_id", orderID, "action", action, "actor", actor, "role", role, "status", finalized.Status, "erp_id", finalized.ExternalERPOrderID)
 			}
 			s.refreshMetricsCache()
 		}()
@@ -892,9 +961,8 @@ func (s *Server) makeSAPProgressCallback(runID string) func(erp.DeliveryProgress
 				Data:     map[string]any{"run_id": runID, "progress": prog},
 			})
 		}
-		// Never call refreshMetricsCache here: onProgress runs inside store.UpdateRun's lock.
 		// Gateway/SAP counters are read live in-memory by handleMetrics, and the store cache
-		// refreshes immediately after OnWorkOrderV2 returns.
+		// refreshes immediately after delivery completes.
 	}
 }
 
@@ -1348,6 +1416,8 @@ func (s *Server) handleLiveStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-s.ctx.Done():
+			return
 		case ev, open := <-ch:
 			if !open {
 				return
@@ -1411,19 +1481,27 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for i, ts := range ticks {
-		if r.Context().Err() != nil {
+		if r.Context().Err() != nil || s.ctx.Err() != nil {
 			return
 		}
 		isLast := i == len(ticks)-1
 		alerts := make([]domain.Alert, 0)
+		seenAlertIDs := make(map[string]struct{}, len(run.Alerts))
 		for _, a := range run.Alerts {
 			if isLast || !a.Timestamp.After(ts) {
 				alerts = append(alerts, a)
+				if a.ID != "" {
+					seenAlertIDs[a.ID] = struct{}{}
+				}
 			}
 		}
 		orders := make([]domain.WorkOrder, 0)
 		for _, wo := range run.WorkOrders {
-			if isLast || !wo.CreatedAt.After(ts) {
+			if isLast {
+				orders = append(orders, wo)
+				continue
+			}
+			if _, ok := seenAlertIDs[wo.AlertID]; ok {
 				orders = append(orders, wo)
 			}
 		}
@@ -1441,6 +1519,9 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 			timer := time.NewTimer(delay)
 			select {
 			case <-r.Context().Done():
+				timer.Stop()
+				return
+			case <-s.ctx.Done():
 				timer.Stop()
 				return
 			case <-timer.C:

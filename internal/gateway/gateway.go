@@ -29,15 +29,17 @@ import (
 const LiveRunID = "live-gateway"
 
 const (
-	liveShiftID     = "SHIFT-LIVE-GATEWAY"
-	maxRecentEvents = 50
-	subChannelBuf   = 64
-	maxHQFrames     = 3900 // ~300 ticks across 13 assets
-	maxDedupWindow  = 100000
-	defaultSimMs    = 900
-	minSimMs        = 40
-	maxSimMs        = 5000
-	maxFlushReplay  = 4
+	liveShiftID       = "SHIFT-LIVE-GATEWAY"
+	maxRecentEvents   = 50
+	subChannelBuf     = 64
+	maxHQFrames       = 3900 // ~300 ticks across 13 assets
+	maxBufferedFrames = maxHQFrames
+	maxDedupWindow    = 100000
+	maxSeenAlerts     = 4096
+	defaultSimMs      = 900
+	minSimMs          = 40
+	maxSimMs          = 5000
+	maxFlushReplay    = 4
 )
 
 var tornWALTail = []byte("BJH1\x00\x00\x00\x40\xba\xad\xf0\x0d{\"event_id\":\"power-loss-crash")
@@ -108,9 +110,13 @@ type Gateway struct {
 	faultSeq          uint64
 	hqFrames          []domain.TelemetryFrame
 	hqSeen            map[string]struct{}
+	hqSeenOrder       []string
+	hqSeenHead        int
 	bufferedFrames    []domain.TelemetryFrame
 	bufSeen           map[string]struct{}
 	seenAlerts        map[string]struct{}
+	seenAlertsOrder   []string
+	seenAlertsHead    int
 	recentEvents      []LiveEvent
 
 	sapRetried atomic.Uint64
@@ -192,7 +198,7 @@ func New(dataDir string, st *store.Store, sap *erp.MockSAPServer, logger *slog.L
 		if existing, err := g.store.GetRun(LiveRunID); err == nil {
 			g.activeRunID = LiveRunID
 			for _, a := range existing.Alerts {
-				g.seenAlerts[a.ID] = struct{}{}
+				g.recordSeenAlertLocked(a.ID)
 			}
 		}
 	}
@@ -393,11 +399,7 @@ func (g *Gateway) IngestFrames(frames []domain.TelemetryFrame) (LiveState, error
 	if g.lteCut {
 		for _, f := range newFrames {
 			key := domain.DedupKey(f.AssetID, f.EventID)
-			g.bufSeen[key] = struct{}{}
-			g.bufferedFrames = append(g.bufferedFrames, f)
-			if f.Timestamp.After(g.lastFrameTS) {
-				g.lastFrameTS = f.Timestamp
-			}
+			g.appendBufferedFrameLocked(f, key)
 		}
 		headline := fmt.Sprintf("LTE link cut — %d frames buffered safely in local CRC32C WAL", len(newFrames))
 		detail := ""
@@ -855,7 +857,7 @@ func (g *Gateway) Close() error {
 }
 
 func (g *Gateway) appendHQFrameLocked(f domain.TelemetryFrame, key string) {
-	g.hqSeen[key] = struct{}{}
+	g.recordHQSeenLocked(key)
 	g.hqAccepted++
 	if f.Timestamp.After(g.lastFrameTS) {
 		g.lastFrameTS = f.Timestamp
@@ -866,6 +868,56 @@ func (g *Gateway) appendHQFrameLocked(f domain.TelemetryFrame, key string) {
 	} else {
 		g.hqFrames = append(g.hqFrames, f)
 	}
+}
+
+func (g *Gateway) recordHQSeenLocked(key string) {
+	if _, exists := g.hqSeen[key]; exists {
+		return
+	}
+	if len(g.hqSeenOrder) < maxDedupWindow {
+		g.hqSeenOrder = append(g.hqSeenOrder, key)
+	} else {
+		oldest := g.hqSeenOrder[g.hqSeenHead]
+		delete(g.hqSeen, oldest)
+		g.hqSeenOrder[g.hqSeenHead] = key
+		g.hqSeenHead = (g.hqSeenHead + 1) % maxDedupWindow
+	}
+	g.hqSeen[key] = struct{}{}
+}
+
+func (g *Gateway) appendBufferedFrameLocked(f domain.TelemetryFrame, key string) {
+	if _, exists := g.bufSeen[key]; exists {
+		return
+	}
+	if len(g.bufferedFrames) >= maxBufferedFrames {
+		evicted := g.bufferedFrames[0]
+		evictedKey := domain.DedupKey(evicted.AssetID, evicted.EventID)
+		delete(g.bufSeen, evictedKey)
+		copy(g.bufferedFrames, g.bufferedFrames[1:])
+		g.bufferedFrames[len(g.bufferedFrames)-1] = f
+	} else {
+		g.bufferedFrames = append(g.bufferedFrames, f)
+	}
+	g.bufSeen[key] = struct{}{}
+	if f.Timestamp.After(g.lastFrameTS) {
+		g.lastFrameTS = f.Timestamp
+	}
+}
+
+func (g *Gateway) recordSeenAlertLocked(id string) bool {
+	if _, exists := g.seenAlerts[id]; exists {
+		return false
+	}
+	if len(g.seenAlertsOrder) < maxSeenAlerts {
+		g.seenAlertsOrder = append(g.seenAlertsOrder, id)
+	} else {
+		oldest := g.seenAlertsOrder[g.seenAlertsHead]
+		delete(g.seenAlerts, oldest)
+		g.seenAlertsOrder[g.seenAlertsHead] = id
+		g.seenAlertsHead = (g.seenAlertsHead + 1) % maxSeenAlerts
+	}
+	g.seenAlerts[id] = struct{}{}
+	return true
 }
 
 func (g *Gateway) nextTimestampLocked(minStep time.Duration) time.Time {
@@ -962,10 +1014,9 @@ func (g *Gateway) evaluateAndPersistLocked(stats domain.IngestStats, scenario st
 
 	var events []LiveEvent
 	for _, a := range alerts {
-		if _, seen := g.seenAlerts[a.ID]; seen {
+		if !g.recordSeenAlertLocked(a.ID) {
 			continue
 		}
-		g.seenAlerts[a.ID] = struct{}{}
 		events = append(events, LiveEvent{
 			Type:      "alert",
 			Timestamp: a.Timestamp,

@@ -872,3 +872,84 @@ func TestOutboxConcurrentDispatchAndNoRevertFromDispatchedOrClosed(t *testing.T)
 		t.Fatalf("VerifyAuditChain failed: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestOutboxThreePhaseDeliveryPrimitives(t *testing.T) {
+	t0 := time.Date(2026, 6, 5, 8, 0, 0, 0, time.UTC)
+	ob := erp.NewOutbox()
+	sap := erp.NewMockSAPServer()
+
+	created := ob.SyncFromAlerts([]domain.Alert{
+		sampleAlert("BIJIH006", "HT-01", "SHIFT-5", "E1", domain.SeverityCritical, t0),
+	}, t0)
+	woID := created[0].ID
+
+	if _, err := ob.ApproveWithRole(woID, "k3-sup", "K3 Supervisor", "Approved", t0.Add(time.Minute)); err != nil {
+		t.Fatalf("ApproveWithRole: %v", err)
+	}
+
+	// SoD enforced in Phase 1 BeginDelivery.
+	if _, _, err := ob.BeginDelivery(woID, "k3-sup", "K3 Supervisor", false, t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "separation of duties") {
+		t.Fatalf("expected SoD rejection in BeginDelivery, got %v", err)
+	}
+
+	// replay_dlq rejects APPROVED status.
+	if _, _, err := ob.BeginDelivery(woID, "planner-1", "Planner", true, t0.Add(2*time.Minute)); err == nil {
+		t.Fatal("expected BeginDelivery(fromDLQOnly=true) to reject APPROVED status")
+	}
+
+	// Phase 1: APPROVED -> DELIVERING.
+	snap, prev, err := ob.BeginDelivery(woID, "planner-1", "Planner", false, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("BeginDelivery: %v", err)
+	}
+	if snap.Status != domain.WorkOrderDelivering || prev != domain.WorkOrderApproved {
+		t.Fatalf("unexpected BeginDelivery result: status=%s prev=%s", snap.Status, prev)
+	}
+
+	// Second BeginDelivery while DELIVERING must fail cleanly.
+	if _, _, err := ob.BeginDelivery(woID, "planner-1", "Planner", false, t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "in flight") {
+		t.Fatalf("expected in-flight rejection on second BeginDelivery, got %v", err)
+	}
+
+	// Phase 2 during outage -> 3 attempts, non-nil Err.
+	sap.SetOutage(true)
+	outcome := erp.DeliverToSAP(context.Background(), sap, snap, nil)
+	if outcome.Err == nil || outcome.Attempts != 3 {
+		t.Fatalf("expected outage outcome with 3 attempts, got %+v", outcome)
+	}
+
+	// Phase 3: DELIVERING -> FAILED_DLQ.
+	dlqWO, err := ob.CompleteDelivery(woID, "planner-1", "Planner", "outage", domain.WorkOrderDelivering, outcome, t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("CompleteDelivery DLQ: %v", err)
+	}
+	if dlqWO.Status != domain.WorkOrderDLQ || dlqWO.DeliveryAttempts != 3 || dlqWO.LastDeliveryError == "" {
+		t.Fatalf("unexpected DLQ order: %+v", dlqWO)
+	}
+
+	// Phase 1 for replay_dlq: FAILED_DLQ -> DELIVERING.
+	snap2, prev2, err := ob.BeginDelivery(woID, "planner-1", "Planner", true, t0.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("BeginDelivery replay: %v", err)
+	}
+	if snap2.Status != domain.WorkOrderDelivering || prev2 != domain.WorkOrderDLQ {
+		t.Fatalf("unexpected replay BeginDelivery result: status=%s prev=%s", snap2.Status, prev2)
+	}
+
+	// Phase 2 after SAP restored -> DISPATCHED.
+	sap.SetOutage(false)
+	outcome2 := erp.DeliverToSAP(context.Background(), sap, snap2, nil)
+	if outcome2.Err != nil || outcome2.Attempts != 1 || !strings.HasPrefix(outcome2.ExternalERPOrderID, "SAP-PM-") {
+		t.Fatalf("unexpected restored DeliverToSAP outcome: %+v", outcome2)
+	}
+	dispWO, err := ob.CompleteDelivery(woID, "planner-1", "Planner", "restored", domain.WorkOrderDelivering, outcome2, t0.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("CompleteDelivery DISPATCHED: %v", err)
+	}
+	if dispWO.Status != domain.WorkOrderDispatched || dispWO.DeliveryAttempts != 4 || dispWO.ExternalERPOrderID != outcome2.ExternalERPOrderID {
+		t.Fatalf("unexpected dispatched order: %+v", dispWO)
+	}
+	if ok, err := erp.VerifyAuditChain(ob.AuditLog()); !ok || err != nil {
+		t.Fatalf("VerifyAuditChain failed: ok=%v err=%v", ok, err)
+	}
+}

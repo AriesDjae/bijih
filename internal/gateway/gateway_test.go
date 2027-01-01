@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -483,5 +484,102 @@ func TestConcurrentGatewayIngestAndEmitEventNoDeadlock(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("deadlock or stall in concurrent gateway ingest and EmitEvent")
+	}
+}
+
+func TestGatewayBoundedMemoryCaps(t *testing.T) {
+	gw, _, _, _ := newTestGateway(t)
+
+	// 1. bufferedFrames and bufSeen stay strictly capped at maxBufferedFrames during sustained LTE cut.
+	gw.SetLTECut(true)
+	baseTS := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
+	totalBuffered := maxBufferedFrames + 400
+	batch := make([]domain.TelemetryFrame, totalBuffered)
+	for i := 0; i < totalBuffered; i++ {
+		batch[i] = domain.TelemetryFrame{
+			EventID:         "buf-ev-" + strconv.Itoa(i),
+			Sequence:        uint64(i + 1),
+			AssetID:         "HT-793-01",
+			AssetKind:       domain.AssetHaulTruck,
+			Zone:            domain.ZoneOpenPit,
+			ShiftID:         liveShiftID,
+			Timestamp:       baseTS.Add(time.Duration(i) * time.Second),
+			ReceivedAt:      baseTS.Add(time.Duration(i)*time.Second + time.Second),
+			Running:         true,
+			CoolantTempC:    domain.Float64Ptr(85.0),
+			VibrationRMSMmS: domain.Float64Ptr(2.1),
+		}
+	}
+	st, err := gw.IngestFrames(batch)
+	if err != nil {
+		t.Fatalf("IngestFrames bounded buffer: %v", err)
+	}
+	if st.EdgeBuffered != maxBufferedFrames {
+		t.Fatalf("EdgeBuffered = %d, want strictly capped %d", st.EdgeBuffered, maxBufferedFrames)
+	}
+
+	gw.mu.Lock()
+	bufLen := len(gw.bufferedFrames)
+	bufSeenLen := len(gw.bufSeen)
+	oldestKey := domain.DedupKey(batch[0].AssetID, batch[0].EventID)
+	newestKey := domain.DedupKey(batch[totalBuffered-1].AssetID, batch[totalBuffered-1].EventID)
+	_, oldestStillBuffered := gw.bufSeen[oldestKey]
+	_, newestStillBuffered := gw.bufSeen[newestKey]
+	gw.mu.Unlock()
+
+	if bufLen != maxBufferedFrames || bufSeenLen != maxBufferedFrames {
+		t.Fatalf("buffer cap violated: len(bufferedFrames)=%d len(bufSeen)=%d cap=%d", bufLen, bufSeenLen, maxBufferedFrames)
+	}
+	if oldestStillBuffered || !newestStillBuffered {
+		t.Fatalf("expected FIFO eviction in bufSeen: oldestPresent=%v newestPresent=%v", oldestStillBuffered, newestStillBuffered)
+	}
+
+	// Flushing edge buffer must clear both bufferedFrames and bufSeen cleanly.
+	flushed, err := gw.FlushEdgeBuffer()
+	if err != nil {
+		t.Fatalf("FlushEdgeBuffer: %v", err)
+	}
+	gw.mu.Lock()
+	afterFlushBufLen := len(gw.bufferedFrames)
+	afterFlushBufSeenLen := len(gw.bufSeen)
+	gw.mu.Unlock()
+	if flushed.EdgeBuffered != 0 || afterFlushBufLen != 0 || afterFlushBufSeenLen != 0 {
+		t.Fatalf("expected empty buffer after flush: state=%d frames=%d seen=%d", flushed.EdgeBuffered, afterFlushBufLen, afterFlushBufSeenLen)
+	}
+
+	// 2. hqSeen stays strictly capped at maxDedupWindow under high frame volume.
+	gw.mu.Lock()
+	for i := 0; i < maxDedupWindow+500; i++ {
+		gw.recordHQSeenLocked("HT-793-01|hq-" + strconv.Itoa(i))
+	}
+	hqSeenLen := len(gw.hqSeen)
+	hqOrderLen := len(gw.hqSeenOrder)
+	_, oldestHQPresent := gw.hqSeen["HT-793-01|hq-0"]
+	_, newestHQPresent := gw.hqSeen["HT-793-01|hq-"+strconv.Itoa(maxDedupWindow+499)]
+	gw.mu.Unlock()
+
+	if hqSeenLen != maxDedupWindow || hqOrderLen != maxDedupWindow {
+		t.Fatalf("hqSeen cap violated: len(hqSeen)=%d len(hqSeenOrder)=%d cap=%d", hqSeenLen, hqOrderLen, maxDedupWindow)
+	}
+	if oldestHQPresent || !newestHQPresent {
+		t.Fatalf("expected FIFO eviction in hqSeen: oldestPresent=%v newestPresent=%v", oldestHQPresent, newestHQPresent)
+	}
+
+	// 3. seenAlerts stays strictly capped at maxSeenAlerts under high alert volume.
+	gw.mu.Lock()
+	for i := 0; i < maxSeenAlerts+500; i++ {
+		gw.recordSeenAlertLocked("ALT-CAP-" + strconv.Itoa(i))
+	}
+	alertsLen := len(gw.seenAlerts)
+	alertsOrderLen := len(gw.seenAlertsOrder)
+	_, oldestAlertPresent := gw.seenAlerts["ALT-CAP-0"]
+	_, newestAlertPresent := gw.seenAlerts["ALT-CAP-"+strconv.Itoa(maxSeenAlerts+499)]
+	gw.mu.Unlock()
+
+	if alertsLen != maxSeenAlerts || alertsOrderLen != maxSeenAlerts {
+		t.Fatalf("seenAlerts cap violated: len(seenAlerts)=%d len(seenAlertsOrder)=%d cap=%d", alertsLen, alertsOrderLen, maxSeenAlerts)
+	}
+	if oldestAlertPresent || !newestAlertPresent {
+		t.Fatalf("expected FIFO eviction in seenAlerts: oldestPresent=%v newestPresent=%v", oldestAlertPresent, newestAlertPresent)
 	}
 }

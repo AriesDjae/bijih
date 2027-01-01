@@ -252,6 +252,8 @@ func TestEmbeddedAssetsSecurityHygiene(t *testing.T) {
 		"http://",
 		"https://",
 		"style=",
+		".style.",
+		"cssText",
 		"<script>",
 		"onclick=",
 		"onerror=",
@@ -790,6 +792,7 @@ func setupV2TestServer(t *testing.T) (*Server, *store.Store, *gateway.Gateway, *
 		OnSimulate:    onSim,
 		OnUpload:      onUpload,
 	})
+	t.Cleanup(func() { srv.Wait() })
 	return srv, st, gw, sap
 }
 
@@ -946,15 +949,8 @@ func TestV2WorkOrderSoDAsyncDLQReplayAndMockSAPMount(t *testing.T) {
 		t.Fatalf("expected DELIVERING 202 payload, got %+v err=%v", accepted, err)
 	}
 
-	// Wait for background goroutine to persist FAILED_DLQ.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		r, err := st.GetRun("run-v2")
-		if err == nil && r.WorkOrders[0].Status == domain.WorkOrderDLQ {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	// Wait for tracked background goroutine to finish and persist FAILED_DLQ.
+	srv.Wait()
 	r, _ := st.GetRun("run-v2")
 	if r.WorkOrders[0].Status != domain.WorkOrderDLQ {
 		t.Fatalf("expected background DLQ status, got %s", r.WorkOrders[0].Status)
@@ -1356,5 +1352,221 @@ func TestV2CachedPrometheusMetricsNoDiskReads(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics missing %q\n%s", want, body)
 		}
+	}
+}
+
+func TestV2RunStreamIncludesWorkOrdersByAlertIDNotWallClock(t *testing.T) {
+	srv, st, _, _ := setupV2TestServer(t)
+
+	tick0 := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	tick1 := time.Date(2026, 12, 31, 0, 5, 0, 0, time.UTC)
+	tick2 := time.Date(2026, 12, 31, 0, 10, 0, 0, time.UTC)
+	wallClockCreatedAt := time.Date(2027, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	c0, c1, c2 := 86.0, 112.5, 92.0
+	run := domain.ShiftRun{
+		RunID:       "run-replay-clock",
+		ShiftID:     "SHIFT-REPLAY",
+		Scenario:    "fault_shift",
+		CreatedAt:   wallClockCreatedAt,
+		HealthScore: 82,
+		Alerts: []domain.Alert{
+			{
+				ID:        "ALT-MID-05",
+				RuleID:    "BIJIH006",
+				RuleTitle: "Coolant Runaway",
+				Severity:  domain.SeverityCritical,
+				AssetID:   "HT-793-01",
+				Zone:      domain.ZoneOpenPit,
+				ShiftID:   "SHIFT-REPLAY",
+				Timestamp: tick1,
+				Message:   "Coolant spike at 00:05Z",
+			},
+		},
+		WorkOrders: []domain.WorkOrder{
+			{
+				ID:               "WO-MID-05",
+				IdempotencyKey:   "IDEM-MID-05",
+				NotificationType: "M2",
+				Priority:         1,
+				Status:           domain.WorkOrderDraft,
+				ShiftID:          "SHIFT-REPLAY",
+				AssetID:          "HT-793-01",
+				RuleID:           "BIJIH006",
+				AlertID:          "ALT-MID-05",
+				Summary:          "Inspect radiator",
+				CreatedAt:        wallClockCreatedAt, // deliberately far in the future vs simulated ticks
+				UpdatedAt:        wallClockCreatedAt,
+			},
+		},
+		TelemetrySeries: map[string][]domain.TelemetryPoint{
+			"HT-793-01": {
+				{Timestamp: tick0, CoolantTempC: &c0},
+				{Timestamp: tick1, CoolantTempC: &c1},
+				{Timestamp: tick2, CoolantTempC: &c2},
+			},
+		},
+		AuditChainValid: true,
+	}
+	if err := st.SaveRun(run); err != nil {
+		t.Fatalf("SaveRun: %v", err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/runs/run-replay-clock/stream?speed=fast")
+	if err != nil {
+		t.Fatalf("GET replay stream: %v", err)
+	}
+	defer resp.Body.Close()
+
+	type tickPayload struct {
+		Tick       int                `json:"tick"`
+		Alerts     []domain.Alert     `json:"alerts"`
+		WorkOrders []domain.WorkOrder `json:"work_orders"`
+	}
+	var ticks []tickPayload
+	scan := bufio.NewScanner(resp.Body)
+	var curEvent string
+	for scan.Scan() {
+		line := scan.Text()
+		if strings.HasPrefix(line, "event: ") {
+			curEvent = strings.TrimPrefix(line, "event: ")
+		} else if strings.HasPrefix(line, "data: ") && curEvent == "tick" {
+			var tp tickPayload
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &tp); err != nil {
+				t.Fatalf("decode tick payload: %v", err)
+			}
+			ticks = append(ticks, tp)
+		}
+	}
+	if len(ticks) != 3 {
+		t.Fatalf("expected 3 replay ticks, got %d", len(ticks))
+	}
+	if len(ticks[0].Alerts) != 0 || len(ticks[0].WorkOrders) != 0 {
+		t.Fatalf("tick 1 (00:00Z) should have 0 alerts and 0 work orders, got alerts=%d wos=%d", len(ticks[0].Alerts), len(ticks[0].WorkOrders))
+	}
+	if len(ticks[1].Alerts) != 1 || len(ticks[1].WorkOrders) != 1 || ticks[1].WorkOrders[0].ID != "WO-MID-05" {
+		t.Fatalf("tick 2 (00:05Z, non-final) must include WO-MID-05 by AlertID despite wall-clock CreatedAt; got alerts=%d wos=%+v", len(ticks[1].Alerts), ticks[1].WorkOrders)
+	}
+	if len(ticks[2].WorkOrders) != 1 {
+		t.Fatalf("tick 3 (00:10Z) expected 1 work order, got %d", len(ticks[2].WorkOrders))
+	}
+}
+
+func TestV2PrometheusHistogramSkipsSSEStreams(t *testing.T) {
+	srv, _, _, _ := setupV2TestServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	beforeCount := srv.histCount.Load()
+
+	// 1. /api/live/stream must NOT increment HTTP duration histogram count.
+	liveCtx, liveCancel := context.WithCancel(context.Background())
+	liveReq, _ := http.NewRequestWithContext(liveCtx, http.MethodGet, ts.URL+"/api/live/stream", nil)
+	liveResp, err := http.DefaultClient.Do(liveReq)
+	if err != nil {
+		t.Fatalf("GET /api/live/stream: %v", err)
+	}
+	liveScan := bufio.NewScanner(liveResp.Body)
+	for liveScan.Scan() {
+		if strings.HasPrefix(liveScan.Text(), "event: state") {
+			break
+		}
+	}
+	liveCancel()
+	_ = liveResp.Body.Close()
+
+	// 2. /api/runs/{id}/stream must NOT increment HTTP duration histogram count.
+	repResp, err := http.Get(ts.URL + "/api/runs/run-v2/stream?speed=fast")
+	if err != nil {
+		t.Fatalf("GET /api/runs/run-v2/stream: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, repResp.Body)
+	_ = repResp.Body.Close()
+
+	// Wait briefly for server handler goroutines to exit after client closes live stream.
+	time.Sleep(30 * time.Millisecond)
+	if got := srv.histCount.Load(); got != beforeCount {
+		t.Fatalf("SSE streams poisoned HTTP duration histogram: count=%d want %d", got, beforeCount)
+	}
+
+	// 3. Normal REST endpoint (/api/runs) MUST increment histogram count.
+	runsResp, err := http.Get(ts.URL + "/api/runs")
+	if err != nil {
+		t.Fatalf("GET /api/runs: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, runsResp.Body)
+	_ = runsResp.Body.Close()
+
+	if got := srv.histCount.Load(); got != beforeCount+1 {
+		t.Fatalf("expected /api/runs to increment histogram count to %d, got %d", beforeCount+1, got)
+	}
+
+	// Confirm /metrics reports the exact histogram count (prior to /metrics itself completing).
+	metResp, err := http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	metBody, _ := io.ReadAll(metResp.Body)
+	_ = metResp.Body.Close()
+	wantLine := fmt.Sprintf("bijih_http_request_duration_seconds_count %d", beforeCount+1)
+	if !strings.Contains(string(metBody), wantLine) {
+		t.Fatalf("/metrics missing %q\n%s", wantLine, string(metBody))
+	}
+}
+
+func TestV2ServerShutdownDrainsAsyncSAPWorkers(t *testing.T) {
+	srv, st, _, sap := setupV2TestServer(t)
+	h := srv.Handler()
+
+	run, err := st.GetRun("run-v2")
+	if err != nil || len(run.WorkOrders) == 0 {
+		t.Fatalf("expected work order in run-v2: %v", err)
+	}
+	woID := run.WorkOrders[0].ID
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, postJSON("/api/runs/run-v2/workorders/"+woID+"/action",
+		`{"action":"approve","actor":"k3-sup","role":"K3 Supervisor","note":"Approved"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	sap.SetOutage(true)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, postJSON("/api/runs/run-v2/workorders/"+woID+"/action",
+		`{"action":"dispatch","actor":"maint-planner","role":"Planner","async":true}`))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("async dispatch status=%d want 202 body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Shutdown must cancel backoff sleep and drain the tracked async worker promptly.
+	start := time.Now()
+	shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
+		t.Fatalf("srv.Shutdown failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1*time.Second {
+		t.Fatalf("srv.Shutdown took too long (%v); expected prompt context cancellation of SAP backoff", elapsed)
+	}
+
+	// Order must be cleanly finalized to FAILED_DLQ (never stranded in DELIVERING).
+	after, err := st.GetRun("run-v2")
+	if err != nil {
+		t.Fatalf("GetRun after Shutdown: %v", err)
+	}
+	if after.WorkOrders[0].Status != domain.WorkOrderDLQ {
+		t.Fatalf("expected work order finalized to FAILED_DLQ after canceled shutdown, got %s", after.WorkOrders[0].Status)
+	}
+
+	// Subsequent async dispatch after Shutdown must return 503 Service Unavailable.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, postJSON("/api/runs/run-v2/workorders/"+woID+"/replay-dlq",
+		`{"actor":"maint-planner","role":"Planner","async":true}`))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("async replay after Shutdown status=%d want 503 body=%s", rec.Code, rec.Body.String())
 	}
 }

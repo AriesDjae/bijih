@@ -157,8 +157,10 @@
     softRefreshSeq: 0,
     syncRunsTimer: 0,
     softRefreshTimer: 0,
+    liveStateTimer: 0,
     burstSeed: 42,
     rules: [],
+    rulesModalOpener: null,
     personaKey: 'k3_supervisor',
     decisionView: 'action',
     zoneFilter: 'all',
@@ -1749,11 +1751,25 @@
     });
     ctx.stroke();
 
-    // Highlight extreme peak/min point
+    // Highlight extreme peak/min/band-deviation point
     let extreme = vals[0];
-    for (const p of vals) {
-      if (def.limitDir === 'low' ? (p.v < extreme.v) : (p.v > extreme.v)) {
-        extreme = p;
+    if (def.limitDir === 'band' && def.limit !== null && def.limit !== undefined && def.limitLow !== undefined) {
+      const mid = (def.limit + def.limitLow) / 2;
+      let maxDev = Math.abs(extreme.v - mid);
+      for (const p of vals) {
+        const dev = Math.abs(p.v - mid);
+        if (dev > maxDev || (dev === maxDev && p.v > extreme.v)) {
+          extreme = p;
+          maxDev = dev;
+        }
+      }
+    } else if (def.limitDir === 'low') {
+      for (const p of vals) {
+        if (p.v < extreme.v) extreme = p;
+      }
+    } else {
+      for (const p of vals) {
+        if (p.v > extreme.v) extreme = p;
       }
     }
     const exX = xOf(extreme.i);
@@ -1786,7 +1802,8 @@
       el.inspectorHoverReadout.textContent = 'Tick #' + (hp.i + 1) + ' (' + fmtTimeUTC(hp.ts) + ' UTC): ' +
         hp.v.toFixed(2) + ' ' + def.unit;
     } else {
-      el.inspectorHoverReadout.textContent = (def.limitDir === 'low' ? 'Lowest: ' : 'Peak: ') +
+      const extremeLabel = def.limitDir === 'band' ? 'Extreme: ' : (def.limitDir === 'low' ? 'Min: ' : 'Peak: ');
+      el.inspectorHoverReadout.textContent = extremeLabel +
         extreme.v.toFixed(2) + ' ' + def.unit + ' at tick #' + (extreme.i + 1) + ' · hover to scrub';
     }
   }
@@ -1797,11 +1814,27 @@
       const points = (state.currentRun.telemetry_series && state.currentRun.telemetry_series[state.inspectorAssetId]) || [];
       const def = METRIC_DEFS.find((m) => m.key === state.inspectorMetricKey);
       if (!def || !points.length) return;
-      const vals = points.filter((p) => p[def.key] !== undefined && p[def.key] !== null);
+      const vals = [];
+      for (let i = 0; i < points.length; i++) {
+        const v = points[i][def.key];
+        if (v !== undefined && v !== null) {
+          vals.push({ i, v: Number(v) });
+        }
+      }
       if (!vals.length) return;
       const rect = el.inspectorChartCanvas.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 46) / Math.max(1, rect.width - 62)));
-      state.inspectorHoverIdx = Math.round(frac * (vals.length - 1));
+      const denom = Math.max(1, points.length - 1);
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let k = 0; k < vals.length; k++) {
+        const dist = Math.abs(vals[k].i / denom - frac);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = k;
+        }
+      }
+      state.inspectorHoverIdx = bestIdx;
       drawInspectorChart();
     });
     el.inspectorChartCanvas.addEventListener('pointerleave', () => {
@@ -1835,14 +1868,14 @@
       if (e.type === 'tick' && data && data.data) {
         ingestLiveTickVisual(data.data);
       }
-      if (e.type === 'sim_state' || e.type === 'chaos_state' || e.type === 'wal_flushed' || e.type === 'torn_wal_recovered' || e.type === 'burst') {
-        refreshLiveState();
+      if (e.type === 'sim_state' || e.type === 'chaos_state' || e.type === 'wal_flushed' || e.type === 'torn_wal_recovered' || e.type === 'sap_retry') {
+        scheduleRefreshLiveState(150);
       }
-      if (e.type === 'sap_retry') {
-        refreshLiveState();
+      if (e.type === 'burst' && !(state.liveState && state.liveState.live_sim_running)) {
+        scheduleRefreshLiveState(200);
       }
       if (e.type === 'sap_delivered' || e.type === 'sap_dlq') {
-        refreshLiveState();
+        scheduleRefreshLiveState(120);
         if (state.currentRunId && data && data.data && data.data.run_id === state.currentRunId) {
           loadRun(state.currentRunId).catch(() => {});
         }
@@ -1859,6 +1892,14 @@
     for (const t of types) {
       es.addEventListener(t, handleLiveEv);
     }
+  }
+
+  function scheduleRefreshLiveState(delayMs) {
+    if (state.liveStateTimer) return;
+    state.liveStateTimer = window.setTimeout(() => {
+      state.liveStateTimer = 0;
+      refreshLiveState();
+    }, delayMs || 150);
   }
 
   async function refreshLiveState() {
@@ -2038,6 +2079,12 @@
 
   /* ==================== SHIFT REPLAY & 1:1 DRAGGABLE SCRUBBER ==================== */
 
+  function parseTimestampMs(iso) {
+    if (!iso) return NaN;
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+
   function prepareReplayTicksFromRun(run) {
     const series = run && run.telemetry_series ? run.telemetry_series : {};
     const byTs = new Map();
@@ -2048,16 +2095,31 @@
         byTs.get(ts)[assetId] = pt;
       }
     }
-    const timestamps = Array.from(byTs.keys()).sort();
+    const timestamps = Array.from(byTs.keys()).sort((a, b) => {
+      const aMs = parseTimestampMs(a);
+      const bMs = parseTimestampMs(b);
+      if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+        return aMs - bMs;
+      }
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
     const allAlerts = Array.isArray(run.alerts) ? run.alerts : [];
     state.replayTicks = timestamps.map((ts, idx) => {
       const isLast = idx === timestamps.length - 1;
+      const tsMs = parseTimestampMs(ts);
       return {
         tick: idx + 1,
         total: timestamps.length,
         timestamp: ts,
         readings: byTs.get(ts),
-        alerts: allAlerts.filter((a) => isLast || !a.timestamp || a.timestamp <= ts)
+        alerts: allAlerts.filter((a) => {
+          if (isLast || !a.timestamp) return true;
+          const aMs = parseTimestampMs(a.timestamp);
+          if (!Number.isNaN(aMs) && !Number.isNaN(tsMs)) {
+            return aMs <= tsMs;
+          }
+          return a.timestamp <= ts;
+        })
       };
     });
     state.replayIndex = Math.max(0, state.replayTicks.length - 1);
@@ -2165,15 +2227,27 @@
     ctx.lineTo(clampedFillX, cy);
     ctx.stroke();
 
-    // Draw alert tick markers along timeline
+    // Draw alert tick markers along timeline (clamping alerts after lastTick to 1.0)
     const total = state.replayTicks.length;
     if (total > 1 && state.currentRun && Array.isArray(state.currentRun.alerts)) {
       const tsToIdx = new Map(state.replayTicks.map((t, i) => [t.timestamp, i]));
+      const firstMs = parseTimestampMs(state.replayTicks[0].timestamp);
+      const lastMs = parseTimestampMs(state.replayTicks[total - 1].timestamp);
       ctx.fillStyle = critCol;
       for (const a of state.currentRun.alerts) {
-        const idx = tsToIdx.get(a.timestamp);
-        if (idx !== undefined) {
-          const mx = padX + (idx / (total - 1)) * trackW;
+        let ratio = null;
+        if (tsToIdx.has(a.timestamp)) {
+          ratio = tsToIdx.get(a.timestamp) / (total - 1);
+        } else {
+          const aMs = parseTimestampMs(a.timestamp);
+          if (!Number.isNaN(aMs) && !Number.isNaN(firstMs) && !Number.isNaN(lastMs)) {
+            if (aMs >= lastMs) ratio = 1.0;
+            else if (aMs <= firstMs) ratio = 0.0;
+            else if (lastMs > firstMs) ratio = (aMs - firstMs) / (lastMs - firstMs);
+          }
+        }
+        if (ratio !== null) {
+          const mx = padX + Math.max(0, Math.min(1, ratio)) * trackW;
           ctx.fillRect(mx - 1.5, cy - 11, 3, 7);
         }
       }
@@ -2846,7 +2920,11 @@
     if (state.inspectorOpen) drawInspectorChart();
   }
 
-  function openRulesModal() {
+  function openRulesModal(openerEl) {
+    const trigger = openerEl || document.activeElement;
+    state.rulesModalOpener = (trigger && el.exportMenu && el.exportMenu.contains(trigger))
+      ? (el.exportMenu.querySelector('summary') || trigger)
+      : trigger;
     el.rulesModalBackdrop.classList.remove('hidden');
     el.exportMenu.open = false;
     renderRuleCards(el.modalRulesList, el.modalRulesSearch.value);
@@ -2855,6 +2933,11 @@
 
   function closeRulesModal() {
     el.rulesModalBackdrop.classList.add('hidden');
+    const target = state.rulesModalOpener;
+    state.rulesModalOpener = null;
+    if (target && target.isConnected && typeof target.focus === 'function') {
+      target.focus();
+    }
   }
 
   function wireEventListeners() {
@@ -2902,7 +2985,12 @@
       applyTheme(isLight ? 'dark' : 'light');
     });
 
-    el.btnOpenRules.addEventListener('click', openRulesModal);
+    el.btnOpenRules.addEventListener('click', (e) => openRulesModal(e.currentTarget));
+    document.addEventListener('click', (e) => {
+      if (el.exportMenu && el.exportMenu.open && !el.exportMenu.contains(e.target)) {
+        el.exportMenu.open = false;
+      }
+    });
     el.btnCloseRules.addEventListener('click', closeRulesModal);
     el.rulesModalBackdrop.addEventListener('click', (e) => {
       if (e.target === el.rulesModalBackdrop) closeRulesModal();
@@ -3268,6 +3356,7 @@
       if (state.conduitRaf) cancelAnimationFrame(state.conduitRaf);
       if (state.syncRunsTimer) clearTimeout(state.syncRunsTimer);
       if (state.softRefreshTimer) clearTimeout(state.softRefreshTimer);
+      if (state.liveStateTimer) clearTimeout(state.liveStateTimer);
     });
   }
 

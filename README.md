@@ -59,7 +59,7 @@ flowchart TB
 5. **Cross-Process Store, Handover Reports, CI Diff Gate & Strict-CSP Console (`internal/store`, `internal/report`, `internal/ui`):**
    - `internal/store` uses atomic temp+fsync+rename writes, `SanitizeRunID` path-traversal/reserved-name guards, and a pure-stdlib cross-process exclusive `.store.lock` file (`O_CREATE|O_EXCL`, owner token, stale reclaim >30 s).
    - `bijih report --format handover` outputs a plain-language Shift Handover Brief using peak readings and an illustrative USD exposure estimate (`$9,500/t Cu`, `$85/g Au` static reference prices). `bijih diff` exits `1` on regressions.
-   - `bijih serve` ships an embedded dark-slate Operations Console with strict `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`, Go `http.NewCrossOriginProtection()`, Live Lab/Chaos controls, What-If reconciliation, CSV/NDJSON upload, dual SSE streams, `/healthz`, `/readyz`, and cached Prometheus `/metrics`.
+   - `bijih serve` ships an embedded adaptive Obsidian Dark and Warm Alabaster Light Operations Console with strict `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`, Go `http.NewCrossOriginProtection()`, Live Lab/Chaos controls, What-If reconciliation, CSV/NDJSON upload, dual SSE streams, `/healthz`, `/readyz`, and cached Prometheus `/metrics`.
 
 ---
 

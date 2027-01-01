@@ -475,3 +475,231 @@ func TestCLIServeV2EndpointsWired(t *testing.T) {
 		t.Fatalf("serve exited %d stderr=%s", code, stderr.String())
 	}
 }
+
+func TestPartialUploadAndIngestOnlyRegistersPresentAssets(t *testing.T) {
+	// 1. Test cmdServe POST /api/runs/upload with a 2-asset partial CSV (1 catalog + 1 custom ID).
+	serveDir := filepath.Join(t.TempDir(), "serve-partial")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stdout, stderr syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--data-dir", serveDir, "--seed-demo=false"}, &stdout, &stderr)
+	}()
+
+	var baseURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := stdout.String()
+		if idx := strings.Index(text, "http://127.0.0.1:"); idx >= 0 {
+			rest := text[idx:]
+			if sp := strings.IndexAny(rest, " \r\n"); sp > 0 {
+				baseURL = rest[:sp]
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if baseURL == "" {
+		cancel()
+		<-done
+		t.Fatalf("serve did not report listening URL; stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	partialCSV := strings.Join([]string{
+		"event_id,sequence,asset_id,asset_kind,zone,shift_id,timestamp,received_at,running,coolant_temp_c,vibration_rms_mms",
+		"EVT-1,1,HT-793-01,,,SHIFT-PARTIAL,2026-12-31T08:00:00Z,2026-12-31T08:00:02Z,true,86.5,2.1",
+		"EVT-2,2,HT-793-01,,,SHIFT-PARTIAL,2026-12-31T08:01:00Z,2026-12-31T08:01:02Z,true,87.0,2.2",
+		"EVT-3,1,HT-999-X,haul_truck,open_pit,SHIFT-PARTIAL,2026-12-31T08:00:00Z,2026-12-31T08:00:02Z,true,84.0,1.9",
+		"EVT-4,2,HT-999-X,haul_truck,open_pit,SHIFT-PARTIAL,2026-12-31T08:01:00Z,2026-12-31T08:01:02Z,true,85.0,2.0",
+	}, "\n")
+
+	resp, err := http.Post(baseURL+"/api/runs/upload?format=csv&filename=partial.csv", "text/csv", strings.NewReader(partialCSV))
+	if err != nil {
+		t.Fatalf("POST /api/runs/upload: %v", err)
+	}
+	var uploadRun domain.ShiftRun
+	decErr := json.NewDecoder(resp.Body).Decode(&uploadRun)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || decErr != nil {
+		t.Fatalf("upload status=%d decodeErr=%v", resp.StatusCode, decErr)
+	}
+
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exited %d stderr=%s", code, stderr.String())
+	}
+
+	assertTwoAssetPartialRun := func(t *testing.T, label string, run domain.ShiftRun) {
+		t.Helper()
+		if len(run.Assets) != 2 {
+			t.Fatalf("%s: expected exactly 2 assets, got %d (%+v)", label, len(run.Assets), run.Assets)
+		}
+		for _, a := range run.Alerts {
+			if a.RuleID == "BIJIH004" {
+				t.Fatalf("%s: unexpected BIJIH004 false positive: %+v", label, a)
+			}
+		}
+		byID := make(map[string]domain.AssetHealthSummary, len(run.Assets))
+		for _, s := range run.Assets {
+			byID[s.Asset.ID] = s
+		}
+		catAsset, ok := byID["HT-793-01"]
+		if !ok {
+			t.Fatalf("%s: missing HT-793-01 in assets", label)
+		}
+		if catAsset.Asset.Name == "HT-793-01" || catAsset.Asset.FunctionalLocation == "" || catAsset.Asset.Zone != domain.ZoneOpenPit {
+			t.Fatalf("%s: expected HT-793-01 enriched from DefaultAssets, got %+v", label, catAsset.Asset)
+		}
+		customAsset, ok := byID["HT-999-X"]
+		if !ok {
+			t.Fatalf("%s: missing HT-999-X in assets", label)
+		}
+		if customAsset.Asset.Name != "HT-999-X" || customAsset.Asset.Kind != domain.AssetHaulTruck || customAsset.Asset.Zone != domain.ZoneOpenPit {
+			t.Fatalf("%s: expected synthesized HT-999-X metadata, got %+v", label, customAsset.Asset)
+		}
+	}
+
+	assertTwoAssetPartialRun(t, "upload_csv", uploadRun)
+
+	// 2. Test cmdIngest --in with a 2-asset partial NDJSON file.
+	ingestDir := t.TempDir()
+	ndjsonPath := filepath.Join(ingestDir, "partial.ndjson")
+	frames, err := spool.ParseCSV(strings.NewReader(partialCSV))
+	if err != nil {
+		t.Fatalf("ParseCSV for ndjson fixture: %v", err)
+	}
+	f, err := os.Create(ndjsonPath)
+	if err != nil {
+		t.Fatalf("create ndjson: %v", err)
+	}
+	if err := spool.WriteNDJSON(f, frames); err != nil {
+		t.Fatalf("WriteNDJSON: %v", err)
+	}
+	_ = f.Close()
+
+	var ingOut, ingErr bytes.Buffer
+	storeDir := filepath.Join(ingestDir, "store")
+	if code := Run(context.Background(), []string{
+		"ingest", "--in", ndjsonPath, "--data-dir", storeDir, "--run-id", "partial-ndjson", "--format", "json",
+	}, &ingOut, &ingErr); code != 0 {
+		t.Fatalf("ingest partial ndjson failed (%d): %s", code, ingErr.String())
+	}
+	st, err := store.Open(storeDir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	ingRun, err := st.GetRun("partial-ndjson")
+	if err != nil {
+		t.Fatalf("GetRun partial-ndjson: %v", err)
+	}
+	assertTwoAssetPartialRun(t, "ingest_ndjson", ingRun)
+}
+
+func TestApplyWorkOrderActionWithSAPDoesNotBlockStoreDuringOutage(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+
+	faultDS := sim.GenerateShift(42, sim.ScenarioFaultShift, 15)
+	faultRun, err := EvaluateAndSpool(PipelineInput{
+		RunID:           "sap-lock-fault",
+		ShiftID:         faultDS.ShiftID,
+		Scenario:        string(faultDS.Scenario),
+		Seed:            42,
+		Assets:          faultDS.Assets,
+		Frames:          faultDS.Frames,
+		WALDir:          filepath.Join(dir, "wal"),
+		ExpectAllAssets: true,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAndSpool fault: %v", err)
+	}
+	if err := st.SaveRun(faultRun); err != nil {
+		t.Fatalf("SaveRun fault: %v", err)
+	}
+
+	otherRun := domain.ShiftRun{
+		RunID:           "sap-lock-other",
+		ShiftID:         "SHIFT-OTHER",
+		Scenario:        "nominal",
+		CreatedAt:       time.Now().UTC(),
+		HealthScore:     100,
+		AuditChainValid: true,
+	}
+	if err := st.SaveRun(otherRun); err != nil {
+		t.Fatalf("SaveRun other: %v", err)
+	}
+
+	woID := faultRun.WorkOrders[0].ID
+	if _, err := ApplyWorkOrderActionWithSAP(context.Background(), st, nil, "sap-lock-fault", woID, "approve", "k3-sup", "K3 Supervisor", "Approved", time.Now().UTC(), nil); err != nil {
+		t.Fatalf("approve failed: %v", err)
+	}
+
+	sap := erp.NewMockSAPServer()
+	sap.SetOutage(true)
+
+	inBackoff := make(chan struct{})
+	var once sync.Once
+	var dispatchedWO domain.WorkOrder
+	var dispatchErr error
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		dispatchedWO, dispatchErr = ApplyWorkOrderActionWithSAP(
+			context.Background(), st, sap, "sap-lock-fault", woID, "dispatch",
+			"maint-planner", "Maintenance Planner", "dispatch during outage", time.Now().UTC(),
+			func(p erp.DeliveryProgress) {
+				if p.Attempt == 1 {
+					once.Do(func() { close(inBackoff) })
+				}
+			},
+		)
+	}()
+
+	// Wait until attempt 1 has failed and Phase 2 exponential backoff (150ms + 300ms) is sleeping.
+	select {
+	case <-inBackoff:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SAP attempt 1 progress callback")
+	}
+
+	// Store operations on another run MUST complete rapidly without blocking on the 450ms SAP backoff!
+	start := time.Now()
+	gotOther, err := st.GetRun("sap-lock-other")
+	if err != nil {
+		t.Fatalf("concurrent GetRun failed: %v", err)
+	}
+	gotOther.HealthScore = 99
+	if err := st.SaveRun(gotOther); err != nil {
+		t.Fatalf("concurrent SaveRun failed: %v", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed >= 100*time.Millisecond {
+		t.Fatalf("store GetRun+SaveRun blocked during SAP outage backoff: elapsed=%v (want < 100ms)", elapsed)
+	}
+
+	// Concurrent dispatch on the same DELIVERING order must be rejected cleanly.
+	if _, err := ApplyWorkOrderActionWithSAP(context.Background(), st, sap, "sap-lock-fault", woID, "dispatch", "maint-planner", "Maintenance Planner", "dup", time.Now().UTC(), nil); err == nil {
+		t.Fatal("expected conflict error when dispatching an order already in DELIVERING status")
+	}
+
+	<-dispatchDone
+	if dispatchErr != nil {
+		t.Fatalf("primary dispatch returned error: %v", dispatchErr)
+	}
+	if dispatchedWO.Status != domain.WorkOrderDLQ || dispatchedWO.DeliveryAttempts != 3 {
+		t.Fatalf("expected FAILED_DLQ with 3 attempts, got status=%s attempts=%d", dispatchedWO.Status, dispatchedWO.DeliveryAttempts)
+	}
+
+	reloaded, err := st.GetRun("sap-lock-fault")
+	if err != nil {
+		t.Fatalf("reload fault run: %v", err)
+	}
+	if !reloaded.AuditChainValid {
+		t.Fatalf("expected valid SHA-256 audit chain after 3-phase delivery")
+	}
+}
