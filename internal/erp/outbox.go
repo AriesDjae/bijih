@@ -37,6 +37,7 @@ type Outbox struct {
 	mu        sync.RWMutex
 	orders    map[string]domain.WorkOrder
 	byIdemKey map[string]string
+	inFlight  map[string]struct{}
 	auditLog  []domain.AuditEntry
 }
 
@@ -45,6 +46,7 @@ func NewOutbox() *Outbox {
 	return &Outbox{
 		orders:    make(map[string]domain.WorkOrder),
 		byIdemKey: make(map[string]string),
+		inFlight:  make(map[string]struct{}),
 		auditLog:  make([]domain.AuditEntry, 0),
 	}
 }
@@ -54,6 +56,7 @@ func LoadOutbox(orders []domain.WorkOrder, log []domain.AuditEntry) *Outbox {
 	o := &Outbox{
 		orders:    make(map[string]domain.WorkOrder, len(orders)),
 		byIdemKey: make(map[string]string, len(orders)),
+		inFlight:  make(map[string]struct{}),
 		auditLog:  make([]domain.AuditEntry, len(log)),
 	}
 	for _, wo := range orders {
@@ -258,11 +261,30 @@ func (o *Outbox) DispatchToSAP(
 		o.mu.Unlock()
 		return domain.WorkOrder{}, err
 	}
+	if o.inFlight == nil {
+		o.inFlight = make(map[string]struct{})
+	}
+	if _, busy := o.inFlight[wo.ID]; busy {
+		o.mu.Unlock()
+		return domain.WorkOrder{}, fmt.Errorf("work order %s already has a delivery in flight", wo.ID)
+	}
+	claimID := wo.ID
+	o.inFlight[claimID] = struct{}{}
 	prevStatus := wo.Status
 	wo.Status = domain.WorkOrderDelivering
 	o.orders[wo.ID] = wo
 	snapshot := wo
 	o.mu.Unlock()
+
+	released := false
+	defer func() {
+		if !released {
+			o.mu.Lock()
+			delete(o.inFlight, claimID)
+			released = true
+			o.mu.Unlock()
+		}
+	}()
 
 	var (
 		sapID    string
@@ -319,11 +341,17 @@ func (o *Outbox) DispatchToSAP(
 
 	ts := now.UTC()
 	o.mu.Lock()
+	delete(o.inFlight, claimID)
+	released = true
 	defer o.mu.Unlock()
 
 	cur, ok := o.orders[orderID]
 	if !ok {
 		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+	}
+	// Never revert or overwrite an order whose status changed concurrently (e.g., DISPATCHED or CLOSED).
+	if cur.Status != domain.WorkOrderDelivering {
+		return cur, fmt.Errorf("cannot finalize delivery for %s: status changed concurrently to %s", cur.ID, cur.Status)
 	}
 	cur.DispatchedBy = actor
 	cur.DispatcherRole = role

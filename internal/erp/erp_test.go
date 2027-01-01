@@ -744,3 +744,131 @@ func TestSimulateTamperCheckNonDestructive(t *testing.T) {
 		t.Fatalf("original audit chain invalid after SimulateTamperCheck: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestOutboxConcurrentDispatchAndNoRevertFromDispatchedOrClosed(t *testing.T) {
+	t0 := time.Date(2026, 6, 4, 8, 0, 0, 0, time.UTC)
+	ob := erp.NewOutbox()
+	sap := erp.NewMockSAPServer()
+
+	created := ob.SyncFromAlerts([]domain.Alert{
+		sampleAlert("BIJIH006", "HT-01", "SHIFT-4", "E1", domain.SeverityCritical, t0),
+		sampleAlert("BIJIH008", "SAG-01", "SHIFT-4", "E2", domain.SeverityMedium, t0),
+	}, t0)
+	var p1ID, p3ID string
+	for _, wo := range created {
+		if wo.Priority == 1 {
+			p1ID = wo.ID
+		} else {
+			p3ID = wo.ID
+		}
+	}
+
+	if _, err := ob.ApproveWithRole(p1ID, "supt.budi", "shift_supervisor", "Approved", t0.Add(time.Minute)); err != nil {
+		t.Fatalf("ApproveWithRole p1 failed: %v", err)
+	}
+	if _, err := ob.ApproveWithRole(p3ID, "supt.budi", "shift_supervisor", "Approved", t0.Add(time.Minute)); err != nil {
+		t.Fatalf("ApproveWithRole p3 failed: %v", err)
+	}
+
+	// 1. Concurrent second DispatchToSAP while first is in-flight must be rejected without double-counting attempts.
+	sap.SetOutage(true)
+	inFlight := make(chan struct{})
+	var once sync.Once
+	var firstWO domain.WorkOrder
+	var firstErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		firstWO, firstErr = ob.DispatchToSAP(context.Background(), p1ID, "planner.sari", "planner", "first attempt", t0.Add(2*time.Minute), sap, func(p erp.DeliveryProgress) {
+			if p.Attempt == 1 {
+				once.Do(func() { close(inFlight) })
+			}
+		})
+	}()
+
+	<-inFlight
+	if _, err := ob.DispatchToSAP(context.Background(), p1ID, "planner.sari", "planner", "double click", t0.Add(2*time.Minute), sap, nil); err == nil || !strings.Contains(err.Error(), "in flight") {
+		t.Fatalf("expected in-flight rejection on concurrent DispatchToSAP, got %v", err)
+	}
+	<-done
+
+	if firstErr != nil {
+		t.Fatalf("first DispatchToSAP returned unexpected error: %v", firstErr)
+	}
+	if firstWO.Status != domain.WorkOrderDLQ || firstWO.DeliveryAttempts != 3 {
+		t.Fatalf("expected FAILED_DLQ with exactly 3 attempts, got status=%s attempts=%d", firstWO.Status, firstWO.DeliveryAttempts)
+	}
+
+	// 2. Persisted DELIVERING order loaded into a fresh Outbox (Task 5 handoff) must still be dispatchable.
+	marked, err := ob.MarkDelivering(p1ID, "planner.sari", "planner", t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("MarkDelivering from DLQ failed: %v", err)
+	}
+	if marked.Status != domain.WorkOrderDelivering {
+		t.Fatalf("expected DELIVERING, got %s", marked.Status)
+	}
+	fresh := erp.LoadOutbox(ob.List(), ob.AuditLog())
+	sap.SetOutage(false)
+	dispatched, err := fresh.DispatchToSAP(context.Background(), p1ID, "planner.sari", "planner", "SAP restored", t0.Add(4*time.Minute), sap, nil)
+	if err != nil {
+		t.Fatalf("DispatchToSAP from persisted DELIVERING failed: %v", err)
+	}
+	if dispatched.Status != domain.WorkOrderDispatched || dispatched.ExternalERPOrderID == "" || dispatched.DeliveryAttempts != 4 {
+		t.Fatalf("unexpected dispatched order from fresh Outbox: %+v", dispatched)
+	}
+
+	// 3. Failing DispatchToSAP against an already-DISPATCHED order must error and leave state intact.
+	sap.SetOutage(true)
+	if _, err := fresh.DispatchToSAP(context.Background(), p1ID, "planner.sari", "planner", "stale retry", t0.Add(5*time.Minute), sap, nil); err == nil {
+		t.Fatal("expected error dispatching already-DISPATCHED order")
+	}
+	gotDisp, _ := fresh.Get(p1ID)
+	if gotDisp.Status != domain.WorkOrderDispatched || gotDisp.ExternalERPOrderID != dispatched.ExternalERPOrderID || gotDisp.DeliveryAttempts != 4 {
+		t.Fatalf("DISPATCHED order was altered by failing DispatchToSAP: %+v", gotDisp)
+	}
+
+	// 4. Close order, then confirm failing DispatchToSAP cannot revert CLOSED back to FAILED_DLQ.
+	if _, err := fresh.CloseWithRole(p1ID, "mech.andi", "technician", "Fixed coolant leak", t0.Add(6*time.Minute)); err != nil {
+		t.Fatalf("CloseWithRole failed: %v", err)
+	}
+	if _, err := fresh.DispatchToSAP(context.Background(), p1ID, "planner.sari", "planner", "stale retry after close", t0.Add(7*time.Minute), sap, nil); err == nil {
+		t.Fatal("expected error dispatching already-CLOSED order")
+	}
+	gotClosed, _ := fresh.Get(p1ID)
+	if gotClosed.Status != domain.WorkOrderClosed || gotClosed.DeliveryAttempts != 4 {
+		t.Fatalf("CLOSED order was altered by failing DispatchToSAP: %+v", gotClosed)
+	}
+
+	// 5. Concurrent canceled DispatchToSAP while a healthy dispatch is retrying cannot revert it to FAILED_DLQ.
+	sap.SetOutage(true)
+	p3InFlight := make(chan struct{})
+	var p3Once sync.Once
+	p3Done := make(chan struct{})
+	var p3WO domain.WorkOrder
+	var p3Err error
+	go func() {
+		defer close(p3Done)
+		p3WO, p3Err = fresh.DispatchToSAP(context.Background(), p3ID, "supt.budi", "shift_supervisor", "primary", t0.Add(8*time.Minute), sap, func(p erp.DeliveryProgress) {
+			if p.Attempt == 1 {
+				p3Once.Do(func() { close(p3InFlight) })
+			}
+		})
+	}()
+	<-p3InFlight
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := fresh.DispatchToSAP(canceledCtx, p3ID, "supt.budi", "shift_supervisor", "canceled duplicate", t0.Add(8*time.Minute), sap, nil); err == nil || !strings.Contains(err.Error(), "in flight") {
+		t.Fatalf("expected in-flight rejection for canceled concurrent DispatchToSAP, got %v", err)
+	}
+	sap.SetOutage(false)
+	<-p3Done
+	if p3Err != nil {
+		t.Fatalf("primary p3 DispatchToSAP failed: %v", p3Err)
+	}
+	if p3WO.Status != domain.WorkOrderDispatched || p3WO.DeliveryAttempts != 2 {
+		t.Fatalf("expected p3 DISPATCHED with exactly 2 attempts, got status=%s attempts=%d", p3WO.Status, p3WO.DeliveryAttempts)
+	}
+	if ok, err := erp.VerifyAuditChain(fresh.AuditLog()); !ok || err != nil {
+		t.Fatalf("VerifyAuditChain failed: ok=%v err=%v", ok, err)
+	}
+}
