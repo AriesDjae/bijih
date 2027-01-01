@@ -352,14 +352,16 @@ func (g *Gateway) IngestFrames(frames []domain.TelemetryFrame) (LiveState, error
 	before := g.sp.Stats()
 	stats, err := g.sp.AppendBatch(frames)
 	g.walBytes = stats.WALBytes
-	g.duplicatesDropped = stats.DuplicatesDropped
+	dupDelta := stats.DuplicatesDropped - before.DuplicatesDropped
+	if dupDelta > 0 {
+		g.duplicatesDropped += dupDelta
+	}
 	g.corruptTruncated += stats.CorruptFramesTrunc - before.CorruptFramesTrunc
 	if err != nil {
 		st := g.snapshotLocked()
 		g.mu.Unlock()
 		return st, fmt.Errorf("append live wal batch: %w", err)
 	}
-	dupDelta := stats.DuplicatesDropped - before.DuplicatesDropped
 
 	newFrames := make([]domain.TelemetryFrame, 0, len(frames))
 	batchSeen := make(map[string]struct{}, len(frames))
@@ -473,13 +475,15 @@ func (g *Gateway) FlushEdgeBuffer() (LiveState, error) {
 	before := g.sp.Stats()
 	stats, err := g.sp.AppendBatch(replayBatch)
 	g.walBytes = stats.WALBytes
-	g.duplicatesDropped = stats.DuplicatesDropped
+	dupsBlocked := stats.DuplicatesDropped - before.DuplicatesDropped
+	if dupsBlocked > 0 {
+		g.duplicatesDropped += dupsBlocked
+	}
 	g.corruptTruncated += stats.CorruptFramesTrunc - before.CorruptFramesTrunc
 	if err != nil {
 		g.mu.Unlock()
 		return g.State(), fmt.Errorf("replay buffered frames through wal: %w", err)
 	}
-	dupsBlocked := stats.DuplicatesDropped - before.DuplicatesDropped
 
 	recovered := 0
 	for _, f := range buffered {
@@ -570,7 +574,6 @@ func (g *Gateway) InjectTornWAL() (TornWALResult, error) {
 	}
 	g.sp = reopened
 	g.walBytes = recStats.WALBytes
-	g.duplicatesDropped = recStats.DuplicatesDropped
 	g.corruptTruncated += recStats.CorruptFramesTrunc
 
 	res := TornWALResult{
@@ -883,48 +886,59 @@ func (g *Gateway) evaluateAndPersistLocked(stats domain.IngestStats, scenario st
 		return strings.Compare(a.ID, b.ID)
 	})
 
-	var ob *erp.Outbox
-	if g.store != nil {
-		if existing, err := g.store.GetRun(LiveRunID); err == nil {
-			ob = erp.LoadOutbox(existing.WorkOrders, existing.AuditLog)
-		}
-	}
-	if ob == nil {
-		ob = erp.NewOutbox()
-	}
-	newWOs := ob.SyncFromAlerts(alerts, now)
-	auditLog := ob.AuditLog()
-	chainValid, vErr := erp.VerifyAuditChain(auditLog)
-	if vErr != nil {
-		chainValid = false
-	}
-
 	ingestStats := stats
 	ingestStats.DuplicatesDropped = g.duplicatesDropped
 	ingestStats.CorruptFramesTrunc = g.corruptTruncated
 	ingestStats.WALBytes = g.walBytes
 
-	run := domain.ShiftRun{
-		RunID:           LiveRunID,
-		ShiftID:         liveShiftID,
-		Scenario:        scenario,
-		CreatedAt:       now,
-		HealthScore:     domain.ComputeHealthScore(alerts),
-		Ingest:          ingestStats,
-		Assets:          summaries,
-		Alerts:          alerts,
-		WorkOrders:      ob.List(),
-		TelemetrySeries: series,
-		AuditLog:        auditLog,
-		AuditChainValid: chainValid,
+	var (
+		run    domain.ShiftRun
+		newWOs []domain.WorkOrder
+	)
+	applyMerge := func(dst *domain.ShiftRun) {
+		ob := erp.LoadOutbox(dst.WorkOrders, dst.AuditLog)
+		newWOs = ob.SyncFromAlerts(alerts, now)
+		auditLog := ob.AuditLog()
+		chainValid, vErr := erp.VerifyAuditChain(auditLog)
+		if vErr != nil {
+			chainValid = false
+		}
+
+		dst.RunID = LiveRunID
+		dst.ShiftID = liveShiftID
+		dst.Scenario = scenario
+		dst.CreatedAt = now
+		dst.HealthScore = domain.ComputeHealthScore(alerts)
+		dst.Ingest = ingestStats
+		dst.Assets = summaries
+		dst.Alerts = alerts
+		dst.WorkOrders = ob.List()
+		dst.TelemetrySeries = series
+		dst.AuditLog = auditLog
+		dst.AuditChainValid = chainValid
+		verdict := domain.BuildShiftVerdict(*dst)
+		dst.Verdict = &verdict
+		run = *dst
 	}
-	verdict := domain.BuildShiftVerdict(run)
-	run.Verdict = &verdict
 
 	if g.store != nil {
-		if err := g.store.SaveRun(run); err != nil {
-			return domain.ShiftRun{}, nil, fmt.Errorf("persist live gateway run: %w", err)
+		_, err := g.store.UpdateRun(LiveRunID, func(dst *domain.ShiftRun) error {
+			newWOs = nil
+			applyMerge(dst)
+			return nil
+		})
+		if errors.Is(err, store.ErrNotFound) {
+			fresh := domain.ShiftRun{}
+			applyMerge(&fresh)
+			if saveErr := g.store.SaveRun(fresh); saveErr != nil {
+				return domain.ShiftRun{}, nil, fmt.Errorf("persist live gateway run: %w", saveErr)
+			}
+		} else if err != nil {
+			return domain.ShiftRun{}, nil, fmt.Errorf("update live gateway run: %w", err)
 		}
+	} else {
+		fresh := domain.ShiftRun{}
+		applyMerge(&fresh)
 	}
 	g.activeRunID = LiveRunID
 

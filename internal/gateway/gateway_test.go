@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -295,5 +296,114 @@ func TestGatewayLiveSimStartStopAndSlowSubscriber(t *testing.T) {
 	stopped := gw.StopLiveSim()
 	if stopped.LiveSimRunning || stopped.LiveSimTick < 3 || stopped.HQAccepted < 39 {
 		t.Fatalf("unexpected stopped sim state: %+v", stopped)
+	}
+}
+
+func TestGatewayConcurrentUpdateRunPreservesApproval(t *testing.T) {
+	gw, st, _, _ := newTestGateway(t)
+
+	if _, err := gw.InjectLiveFault("coolant_spike"); err != nil {
+		t.Fatalf("InjectLiveFault: %v", err)
+	}
+	initial, err := st.GetRun(LiveRunID)
+	if err != nil {
+		t.Fatalf("get initial live run: %v", err)
+	}
+	if len(initial.WorkOrders) == 0 {
+		t.Fatalf("expected at least one drafted work order")
+	}
+	woID := initial.WorkOrders[0].ID
+
+	// Hammer concurrent ticks while approving the work order via store.UpdateRun.
+	gw.StartLiveSim(sim.ScenarioNominal, 40)
+	var wg sync.WaitGroup
+	approveErr := make(chan error, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(50 * time.Millisecond)
+		_, err := st.UpdateRun(LiveRunID, func(run *domain.ShiftRun) error {
+			ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
+			if _, err := ob.ApproveWithRole(woID, "k3-duty-sup", "K3 Supervisor", "Concurrent approval", time.Now().UTC()); err != nil {
+				return err
+			}
+			run.WorkOrders = ob.List()
+			run.AuditLog = ob.AuditLog()
+			valid, vErr := erp.VerifyAuditChain(run.AuditLog)
+			run.AuditChainValid = vErr == nil && valid
+			return nil
+		})
+		approveErr <- err
+	}()
+
+	// Also run foreground bursts concurrently.
+	for i := 0; i < 6; i++ {
+		if _, err := gw.SendLiveBurst(sim.ScenarioNominal, int64(20+i)); err != nil {
+			t.Fatalf("concurrent SendLiveBurst %d: %v", i, err)
+		}
+	}
+	wg.Wait()
+	if err := <-approveErr; err != nil {
+		t.Fatalf("concurrent UpdateRun approve failed: %v", err)
+	}
+	gw.StopLiveSim()
+
+	after, err := st.GetRun(LiveRunID)
+	if err != nil {
+		t.Fatalf("reload live run: %v", err)
+	}
+	found := false
+	for _, wo := range after.WorkOrders {
+		if wo.ID == woID {
+			found = true
+			if wo.Status != domain.WorkOrderApproved || wo.ApprovedBy != "k3-duty-sup" {
+				t.Fatalf("concurrent approval was overwritten: %+v", wo)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("work order %s missing after concurrent updates", woID)
+	}
+	if !after.AuditChainValid {
+		t.Fatalf("audit chain invalid after concurrent updates")
+	}
+}
+
+func TestGatewayDuplicatesDroppedPreservedAcrossTornWAL(t *testing.T) {
+	gw, _, _, _ := newTestGateway(t)
+
+	ds := sim.GenerateShift(11, sim.ScenarioNominal, 1) // 13 unique frames
+	gw.SetLTECut(true)
+	if _, err := gw.IngestFrames(ds.Frames); err != nil {
+		t.Fatalf("IngestFrames during cut: %v", err)
+	}
+	flushed, err := gw.FlushEdgeBuffer()
+	if err != nil {
+		t.Fatalf("FlushEdgeBuffer: %v", err)
+	}
+	if flushed.DuplicatesDropped != 4 {
+		t.Fatalf("expected 4 duplicates dropped after flush, got %d", flushed.DuplicatesDropped)
+	}
+
+	// Torn WAL reopen must preserve accumulated DuplicatesDropped counter.
+	res, err := gw.InjectTornWAL()
+	if err != nil {
+		t.Fatalf("InjectTornWAL: %v", err)
+	}
+	if res.CorruptTruncated != 1 {
+		t.Fatalf("expected 1 corrupt tail truncated, got %d", res.CorruptTruncated)
+	}
+	afterTorn := gw.State()
+	if afterTorn.DuplicatesDropped != 4 {
+		t.Fatalf("DuplicatesDropped reset across InjectTornWAL: got %d, want 4", afterTorn.DuplicatesDropped)
+	}
+
+	// Replaying 2 more duplicates after torn recovery must accumulate monotonically to 6.
+	afterDup, err := gw.IngestFrames(ds.Frames[:2])
+	if err != nil {
+		t.Fatalf("IngestFrames post-torn dup replay: %v", err)
+	}
+	if afterDup.DuplicatesDropped != 6 {
+		t.Fatalf("expected accumulated DuplicatesDropped=6 after post-torn replay, got %d", afterDup.DuplicatesDropped)
 	}
 }
