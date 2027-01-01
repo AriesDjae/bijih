@@ -21,3 +21,6 @@ tmp/
 Thumbs.db
 .vscode/
 .idea/
+
+# SDD local workspace scratch
+.superpowers/
