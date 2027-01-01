@@ -36,7 +36,7 @@ const (
 	SeverityInfo     Severity = "INFO"
 )
 
-// RuleCategory groups BIJIH001-BIJIH016 rules by operational domain.
+// RuleCategory groups BIJIH001-BIJIH018 rules by operational domain.
 type RuleCategory string
 
 const (
@@ -129,15 +129,36 @@ type Alert struct {
 	Evidence           map[string]string `json:"evidence,omitempty"`
 }
 
+// VerdictLevel summarizes the overall shift state in plain language.
+type VerdictLevel string
+
+const (
+	VerdictSafe      VerdictLevel = "SAFE"
+	VerdictAttention VerdictLevel = "ATTENTION"
+	VerdictCritical  VerdictLevel = "CRITICAL"
+)
+
+// ShiftVerdict translates technical telemetry and reconciliation outputs into an executive shift summary.
+type ShiftVerdict struct {
+	Level              VerdictLevel `json:"level"`
+	Headline           string       `json:"headline"`
+	Summary            string       `json:"summary"`
+	KeyActions         []string     `json:"key_actions"`
+	EstimatedImpactUSD int64        `json:"estimated_impact_usd,omitempty"`
+	ValuationNote      string       `json:"valuation_note,omitempty"`
+}
+
 // WorkOrderStatus models the SAP PM-style human-in-the-loop lifecycle.
 type WorkOrderStatus string
 
 const (
 	WorkOrderDraft      WorkOrderStatus = "DRAFT"
 	WorkOrderApproved   WorkOrderStatus = "APPROVED"
+	WorkOrderDelivering WorkOrderStatus = "DELIVERING"
 	WorkOrderDispatched WorkOrderStatus = "DISPATCHED"
 	WorkOrderClosed     WorkOrderStatus = "CLOSED"
 	WorkOrderRejected   WorkOrderStatus = "REJECTED"
+	WorkOrderDLQ        WorkOrderStatus = "FAILED_DLQ"
 )
 
 // WorkOrder represents a SAP PM-style maintenance notification / work order draft.
@@ -158,8 +179,15 @@ type WorkOrder struct {
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
 	ApprovedBy         string          `json:"approved_by,omitempty"`
+	ApproverRole       string          `json:"approver_role,omitempty"`
+	DispatchedBy       string          `json:"dispatched_by,omitempty"`
+	DispatcherRole     string          `json:"dispatcher_role,omitempty"`
+	ClosedBy           string          `json:"closed_by,omitempty"`
 	DecisionNote       string          `json:"decision_note,omitempty"`
 	ExternalERPOrderID string          `json:"external_erp_order_id,omitempty"`
+	DeliveryAttempts   int             `json:"delivery_attempts,omitempty"`
+	LastDeliveryError  string          `json:"last_delivery_error,omitempty"`
+	LastAttemptAt      time.Time       `json:"last_attempt_at,omitempty"`
 }
 
 // AuditEntry is an immutable SHA-256 hash-chained governance log record.
@@ -194,6 +222,13 @@ type MassBalanceInput struct {
 	FleetFuelLitres          int64     `json:"fleet_fuel_litres"`
 	FleetHaulTonneKm         int64     `json:"fleet_haul_tonne_km"`
 	BaselineFuelLPerKtKmBps  int64     `json:"baseline_fuel_l_per_kt_km_bps"` // 100x L/(kt*km), e.g. 9200 = 92.00
+	FeedMoistureBps          int64     `json:"feed_moisture_bps,omitempty"`
+	ConcMoistureBps          int64     `json:"conc_moisture_bps,omitempty"`
+	StockpileDeltaKg         int64     `json:"stockpile_delta_kg,omitempty"`
+	FeedAuGradePPB           int64     `json:"feed_au_grade_ppb,omitempty"`
+	ConcentrateAuGradePPB    int64     `json:"concentrate_au_grade_ppb,omitempty"`
+	TailingAuGradePPB        int64     `json:"tailing_au_grade_ppb,omitempty"`
+	SmelterDoreAuGrams       int64     `json:"smelter_dore_au_grams,omitempty"`
 }
 
 // MassBalanceReport stores exact integer reconciliation outputs and derived percentages.
@@ -216,18 +251,47 @@ type MassBalanceReport struct {
 	FuelLPerKtKmBps         int64     `json:"fuel_l_per_kt_km_bps"`
 	BaselineFuelLPerKtKmBps int64     `json:"baseline_fuel_l_per_kt_km_bps"`
 	FuelDriftBps            int64     `json:"fuel_drift_bps"`
+	FeedDryOreKg            int64     `json:"feed_dry_ore_kg,omitempty"`
+	ConcentrateDryKg        int64     `json:"concentrate_dry_kg,omitempty"`
+	TailingDryKg            int64     `json:"tailing_dry_kg,omitempty"`
+	StockpileDeltaKg        int64     `json:"stockpile_delta_kg,omitempty"`
+	SolidsClosureErrorBps   int64     `json:"solids_closure_error_bps,omitempty"`
+	FeedAuUg                int64     `json:"feed_au_ug,omitempty"`
+	ConcentrateAuUg         int64     `json:"concentrate_au_ug,omitempty"`
+	TailingAuUg             int64     `json:"tailing_au_ug,omitempty"`
+	UnaccountedAuUg         int64     `json:"unaccounted_au_ug,omitempty"`
+	AuRecoveryBps           int64     `json:"au_recovery_bps,omitempty"`
+	AuClosureErrorBps       int64     `json:"au_closure_error_bps,omitempty"`
+	SmelterAuRecoveryBps    int64     `json:"smelter_au_recovery_bps,omitempty"`
 	Balanced                bool      `json:"balanced"`
 	Alerts                  []Alert   `json:"alerts"`
 }
 
 // IngestStats captures spool, deduplication, and crash-recovery telemetry integrity counters.
 type IngestStats struct {
-	FramesRead         int   `json:"frames_read"`
-	FramesAccepted     int   `json:"frames_accepted"`
-	DuplicatesDropped  int   `json:"duplicates_dropped"`
-	BufferedReplayed   int   `json:"buffered_replayed"`
-	CorruptFramesTrunc int   `json:"corrupt_frames_truncated"`
-	WALBytes           int64 `json:"wal_bytes"`
+	FramesRead         int            `json:"frames_read"`
+	FramesAccepted     int            `json:"frames_accepted"`
+	DuplicatesDropped  int            `json:"duplicates_dropped"`
+	DuplicatesByAsset  map[string]int `json:"duplicates_by_asset,omitempty"`
+	BufferedReplayed   int            `json:"buffered_replayed"`
+	CorruptFramesTrunc int            `json:"corrupt_frames_truncated"`
+	WALBytes           int64          `json:"wal_bytes"`
+}
+
+// TelemetryPoint is a compact per-timestamp sample retained for trend charts and diagnostics.
+type TelemetryPoint struct {
+	Timestamp      time.Time `json:"timestamp"`
+	VibrationMmS   *float64  `json:"vibration_mms,omitempty"`
+	VibrationEWMA  *float64  `json:"vibration_ewma,omitempty"`
+	CoolantTempC   *float64  `json:"coolant_temp_c,omitempty"`
+	OilPressureKPa *float64  `json:"oil_pressure_kpa,omitempty"`
+	TireTKPH       *float64  `json:"tire_tkph,omitempty"`
+	SO2PPM         *float64  `json:"so2_ppm,omitempty"`
+	MatteTempC     *float64  `json:"matte_temp_c,omitempty"`
+	SpecificEnergy *float64  `json:"specific_energy_kwh_per_t,omitempty"`
+	SpeedKmh       *float64  `json:"speed_kmh,omitempty"`
+	PayloadTonnes  *float64  `json:"payload_tonnes,omitempty"`
+	FatigueScore   *float64  `json:"fatigue_score,omitempty"`
 }
 
 // AssetHealthSummary aggregates operational state per asset for dashboards and reports.
@@ -243,23 +307,35 @@ type AssetHealthSummary struct {
 	LatestCoolantTempC *float64  `json:"latest_coolant_temp_c,omitempty"`
 	LatestTireTKPH     *float64  `json:"latest_tire_tkph,omitempty"`
 	LatestSO2PPM       *float64  `json:"latest_so2_ppm,omitempty"`
+	PeakVibrationMmS   *float64  `json:"peak_vibration_mms,omitempty"`
+	PeakCoolantTempC   *float64  `json:"peak_coolant_temp_c,omitempty"`
+	PeakTireTKPH       *float64  `json:"peak_tire_tkph,omitempty"`
+	PeakSO2PPM         *float64  `json:"peak_so2_ppm,omitempty"`
+	MinOilPressureKPa  *float64  `json:"min_oil_pressure_kpa,omitempty"`
+	PeakSpecificEnergy *float64  `json:"peak_specific_energy,omitempty"`
+	PeakMatteTempC     *float64  `json:"peak_matte_temp_c,omitempty"`
+	MaxHeartbeatGapS   *float64  `json:"max_heartbeat_gap_s,omitempty"`
+	WorstAlertSummary  string    `json:"worst_alert_summary,omitempty"`
+	WorstMetricLabel   string    `json:"worst_metric_label,omitempty"`
 }
 
 // ShiftRun is the persisted snapshot of an evaluated mining/smelter shift.
 type ShiftRun struct {
-	RunID           string               `json:"run_id"`
-	ShiftID         string               `json:"shift_id"`
-	Scenario        string               `json:"scenario"`
-	Seed            int64                `json:"seed"`
-	CreatedAt       time.Time            `json:"created_at"`
-	HealthScore     int                  `json:"health_score"`
-	Ingest          IngestStats          `json:"ingest"`
-	Assets          []AssetHealthSummary `json:"assets"`
-	Alerts          []Alert              `json:"alerts"`
-	WorkOrders      []WorkOrder          `json:"work_orders"`
-	Reconciliation  *MassBalanceReport   `json:"reconciliation,omitempty"`
-	AuditLog        []AuditEntry         `json:"audit_log"`
-	AuditChainValid bool                 `json:"audit_chain_valid"`
+	RunID           string                      `json:"run_id"`
+	ShiftID         string                      `json:"shift_id"`
+	Scenario        string                      `json:"scenario"`
+	Seed            int64                       `json:"seed"`
+	CreatedAt       time.Time                   `json:"created_at"`
+	HealthScore     int                         `json:"health_score"`
+	Verdict         *ShiftVerdict               `json:"verdict,omitempty"`
+	Ingest          IngestStats                 `json:"ingest"`
+	Assets          []AssetHealthSummary        `json:"assets"`
+	Alerts          []Alert                     `json:"alerts"`
+	WorkOrders      []WorkOrder                 `json:"work_orders"`
+	Reconciliation  *MassBalanceReport          `json:"reconciliation,omitempty"`
+	TelemetrySeries map[string][]TelemetryPoint `json:"telemetry_series,omitempty"`
+	AuditLog        []AuditEntry                `json:"audit_log"`
+	AuditChainValid bool                        `json:"audit_chain_valid"`
 }
 
 // DiffReport compares a baseline ShiftRun against a candidate ShiftRun for CI regression gates.

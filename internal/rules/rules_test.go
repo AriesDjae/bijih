@@ -11,8 +11,8 @@ import (
 
 func TestCatalogAndLookup(t *testing.T) {
 	cat := rules.Catalog()
-	if len(cat) != 16 {
-		t.Fatalf("expected 16 rules in catalog, got %d", len(cat))
+	if len(cat) != 18 {
+		t.Fatalf("expected 18 rules in catalog, got %d", len(cat))
 	}
 
 	want := []struct {
@@ -39,6 +39,8 @@ func TestCatalogAndLookup(t *testing.T) {
 		{"BIJIH014", domain.SeverityHigh, domain.CategoryReconciliation, true, "M1", "REC-CU"},
 		{"BIJIH015", domain.SeverityMedium, domain.CategoryReconciliation, false, "M3", "REC-REC"},
 		{"BIJIH016", domain.SeverityMedium, domain.CategoryReconciliation, false, "M3", "EFF-FUEL"},
+		{"BIJIH017", domain.SeverityCritical, domain.CategoryPredictive, true, "M2", "SMELT-MAT"},
+		{"BIJIH018", domain.SeverityHigh, domain.CategoryReconciliation, true, "M1", "REC-SMELT"},
 	}
 
 	for i, w := range want {
@@ -592,4 +594,304 @@ func TestEngineConcurrentEvaluateStream(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestRulesV2Upgrades(t *testing.T) {
+	t0 := time.Date(2026, 6, 1, 14, 0, 0, 0, time.UTC)
+
+	t.Run("BIJIH017_MatteTempBand", func(t *testing.T) {
+		eng := rules.NewEngine([]domain.Asset{
+			{ID: "SM-FF-01", Kind: domain.AssetFlashFurnace, Zone: domain.ZoneSmelter, FunctionalLocation: "SMLT-FF-01"},
+		})
+
+		// Nominal endpoints: 1180.0 and 1309.9 -> silent
+		for i, temp := range []float64{1180.0, 1245.0, 1309.9} {
+			f := baseFrame("SM-FF-01", domain.AssetFlashFurnace, domain.ZoneSmelter, uint64(i+1), t0.Add(time.Duration(i)*30*time.Second))
+			f.MatteTempC = domain.Float64Ptr(temp)
+			if alerts, _ := eng.EvaluateStream([]domain.TelemetryFrame{f}, 0); hasRule(alerts, "BIJIH017") {
+				t.Fatalf("unexpected BIJIH017 at matte temp %.1f", temp)
+			}
+		}
+
+		// Stopped furnace out-of-band -> silent
+		stopped := baseFrame("SM-FF-01", domain.AssetFlashFurnace, domain.ZoneSmelter, 4, t0)
+		stopped.Running = false
+		stopped.MatteTempC = domain.Float64Ptr(1100.0)
+		if alerts, _ := eng.EvaluateStream([]domain.TelemetryFrame{stopped}, 0); hasRule(alerts, "BIJIH017") {
+			t.Fatalf("unexpected BIJIH017 when furnace stopped")
+		}
+
+		// Below 1180 -> freeze risk
+		low := baseFrame("SM-FF-01", domain.AssetFlashFurnace, domain.ZoneSmelter, 5, t0)
+		low.MatteTempC = domain.Float64Ptr(1179.9)
+		if alerts, _ := eng.EvaluateStream([]domain.TelemetryFrame{low}, 0); !hasRule(alerts, "BIJIH017") {
+			t.Fatalf("expected BIJIH017 at matte temp 1179.9")
+		}
+
+		// >= 1310 -> refractory breach
+		high := baseFrame("SM-FF-01", domain.AssetFlashFurnace, domain.ZoneSmelter, 6, t0)
+		high.MatteTempC = domain.Float64Ptr(1310.0)
+		alerts, summaries, series := eng.EvaluateStreamWithOptions([]domain.TelemetryFrame{high}, 0, nil, rules.EvaluateOptions{})
+		if !hasRule(alerts, "BIJIH017") {
+			t.Fatalf("expected BIJIH017 at matte temp 1310.0")
+		}
+		if summaries[0].PeakMatteTempC == nil || *summaries[0].PeakMatteTempC != 1310.0 {
+			t.Fatalf("expected PeakMatteTempC=1310.0, got %v", summaries[0].PeakMatteTempC)
+		}
+		if len(series["SM-FF-01"]) != 1 || series["SM-FF-01"][0].MatteTempC == nil || *series["SM-FF-01"][0].MatteTempC != 1310.0 {
+			t.Fatalf("expected telemetry series point for SM-FF-01, got %+v", series["SM-FF-01"])
+		}
+	})
+
+	t.Run("BIJIH004_SilentDeathAndZeroFrames", func(t *testing.T) {
+		assets := []domain.Asset{
+			{ID: "HT-01", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit},
+			{ID: "HT-02", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit},
+			{ID: "HT-SILENT", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit},
+		}
+		eng := rules.NewEngine(assets)
+
+		// HT-01 sends 2 frames early then stops permanently; HT-02 keeps emitting until t+300s.
+		// HT-SILENT emits zero frames.
+		frames := []domain.TelemetryFrame{
+			baseFrame("HT-01", domain.AssetHaulTruck, domain.ZoneOpenPit, 1, t0),
+			baseFrame("HT-01", domain.AssetHaulTruck, domain.ZoneOpenPit, 2, t0.Add(30*time.Second)),
+			baseFrame("HT-02", domain.AssetHaulTruck, domain.ZoneOpenPit, 1, t0),
+			baseFrame("HT-02", domain.AssetHaulTruck, domain.ZoneOpenPit, 2, t0.Add(300*time.Second)),
+		}
+
+		// ExpectAllAssets=false: HT-01 fires silent death (270s gap, framesSeen>=2), HT-SILENT does NOT.
+		alerts, summaries, _ := eng.EvaluateStreamWithOptions(frames, 0, nil, rules.EvaluateOptions{ExpectAllAssets: false})
+		ht01Stale, silentStale := false, false
+		for _, a := range alerts {
+			if a.RuleID == "BIJIH004" && a.AssetID == "HT-01" {
+				ht01Stale = true
+			}
+			if a.RuleID == "BIJIH004" && a.AssetID == "HT-SILENT" {
+				silentStale = true
+			}
+		}
+		if !ht01Stale {
+			t.Fatalf("expected BIJIH004 silent-death alert for HT-01, got %+v", alerts)
+		}
+		if silentStale {
+			t.Fatalf("did not expect BIJIH004 for zero-frame HT-SILENT when ExpectAllAssets=false")
+		}
+		for _, s := range summaries {
+			if s.Asset.ID == "HT-01" {
+				if s.Status != "STALE" || s.MaxHeartbeatGapS == nil || *s.MaxHeartbeatGapS != 270.0 {
+					t.Errorf("HT-01 expected STALE with MaxHeartbeatGapS=270, got status=%s gap=%v", s.Status, s.MaxHeartbeatGapS)
+				}
+			}
+		}
+
+		// ExpectAllAssets=true: HT-SILENT fires BIJIH004 as well.
+		alertsAll, _, _ := eng.EvaluateStreamWithOptions(frames, 0, nil, rules.EvaluateOptions{ExpectAllAssets: true})
+		silentStale = false
+		for _, a := range alertsAll {
+			if a.RuleID == "BIJIH004" && a.AssetID == "HT-SILENT" {
+				silentStale = true
+			}
+		}
+		if !silentStale {
+			t.Fatalf("expected BIJIH004 for zero-frame HT-SILENT when ExpectAllAssets=true")
+		}
+	})
+
+	t.Run("BIJIH010_PerAssetAttributionAndTieBreak", func(t *testing.T) {
+		eng := rules.NewEngine([]domain.Asset{
+			{ID: "HT-02", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit, FunctionalLocation: "PIT-HT-02"},
+			{ID: "SAG-01", Kind: domain.AssetSAGMill, Zone: domain.ZoneConcentrator, FunctionalLocation: "CONC-SAG-01"},
+			{ID: "HT-01", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit, FunctionalLocation: "PIT-HT-01"},
+		})
+		f := baseFrame("HT-02", domain.AssetHaulTruck, domain.ZoneOpenPit, 1, t0)
+
+		// Highest duplicate count wins (SAG-01 has 4 vs HT-02 has 2)
+		alerts, summaries, _ := eng.EvaluateStreamWithOptions([]domain.TelemetryFrame{f}, 6, map[string]int{
+			"HT-02":  2,
+			"SAG-01": 4,
+		}, rules.EvaluateOptions{})
+		var dup *domain.Alert
+		for i := range alerts {
+			if alerts[i].RuleID == "BIJIH010" {
+				dup = &alerts[i]
+			}
+		}
+		if dup == nil || dup.AssetID != "SAG-01" || dup.Zone != domain.ZoneConcentrator || dup.FunctionalLocation != "CONC-SAG-01" {
+			t.Fatalf("expected BIJIH010 attributed to SAG-01, got %+v", dup)
+		}
+		foundSummary := false
+		for _, s := range summaries {
+			if s.Asset.ID == "SAG-01" && s.AlertCount == 1 {
+				foundSummary = true
+			}
+		}
+		if !foundSummary {
+			t.Fatalf("expected BIJIH010 folded into SAG-01 summary, got %+v", summaries)
+		}
+
+		// Tie-break by AssetID ascending (HT-01 vs HT-02 both 3 -> HT-01)
+		alertsTie, _, _ := eng.EvaluateStreamWithOptions([]domain.TelemetryFrame{f}, 6, map[string]int{
+			"HT-02": 3,
+			"HT-01": 3,
+		}, rules.EvaluateOptions{})
+		for _, a := range alertsTie {
+			if a.RuleID == "BIJIH010" && a.AssetID != "HT-01" {
+				t.Fatalf("expected tie-break to pick HT-01, got %s", a.AssetID)
+			}
+		}
+
+		// Empty map falls back to OT-GATEWAY
+		alertsGW, _, _ := eng.EvaluateStreamWithOptions([]domain.TelemetryFrame{f}, 5, map[string]int{}, rules.EvaluateOptions{})
+		for _, a := range alertsGW {
+			if a.RuleID == "BIJIH010" && a.AssetID != "OT-GATEWAY" {
+				t.Fatalf("expected fallback OT-GATEWAY, got %s", a.AssetID)
+			}
+		}
+	})
+
+	t.Run("BIJIH011_MultiSensorFrozenPLC", func(t *testing.T) {
+		eng := rules.NewEngine([]domain.Asset{
+			{ID: "SM-01", Kind: domain.AssetFlashFurnace, Zone: domain.ZoneSmelter},
+		})
+		cases := []struct {
+			name   string
+			metric string
+			set    func(*domain.TelemetryFrame, float64)
+			val    float64
+		}{
+			{"vibration", "frozen_vibration_samples", func(f *domain.TelemetryFrame, v float64) { f.VibrationRMSMmS = domain.Float64Ptr(v) }, 3.5},
+			{"so2", "frozen_so2_samples", func(f *domain.TelemetryFrame, v float64) { f.SO2OffGasPPM = domain.Float64Ptr(v) }, 88.2},
+			{"oil_pressure", "frozen_oil_pressure_samples", func(f *domain.TelemetryFrame, v float64) { f.OilPressureKPa = domain.Float64Ptr(v) }, 345.0},
+			{"matte_temp", "frozen_matte_temp_samples", func(f *domain.TelemetryFrame, v float64) { f.MatteTempC = domain.Float64Ptr(v) }, 1245.5},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var frames []domain.TelemetryFrame
+				for i := 0; i < 6; i++ {
+					f := baseFrame("SM-01", domain.AssetFlashFurnace, domain.ZoneSmelter, uint64(i+1), t0.Add(time.Duration(i)*30*time.Second))
+					tc.set(&f, tc.val)
+					frames = append(frames, f)
+				}
+				alerts, _ := eng.EvaluateStream(frames, 0)
+				matched := false
+				for _, a := range alerts {
+					if a.RuleID == "BIJIH011" && a.MetricName == tc.metric {
+						matched = true
+					}
+				}
+				if !matched {
+					t.Fatalf("expected BIJIH011 with metric %q, got %+v", tc.metric, alerts)
+				}
+			})
+		}
+	})
+
+	t.Run("PeakMetricsTelemetrySeriesValueChainSortAndApplyAlerts", func(t *testing.T) {
+		eng := rules.NewEngine([]domain.Asset{
+			{ID: "SM-01", Kind: domain.AssetFlashFurnace, Zone: domain.ZoneSmelter},
+			{ID: "SAG-01", Kind: domain.AssetSAGMill, Zone: domain.ZoneConcentrator, BaselineKWhPerT: 10.0},
+			{ID: "CR-01", Kind: domain.AssetCrusher, Zone: domain.ZoneCrushing},
+			{ID: "HT-01", Kind: domain.AssetHaulTruck, Zone: domain.ZoneOpenPit},
+		})
+		f1 := baseFrame("HT-01", domain.AssetHaulTruck, domain.ZoneOpenPit, 1, t0)
+		f1.CoolantTempC = domain.Float64Ptr(112.5)
+		f1.OilPressureKPa = domain.Float64Ptr(300.0)
+		f1.VibrationRMSMmS = domain.Float64Ptr(4.0)
+		f1.TireTKPH = domain.Float64Ptr(1200.0)
+		f2 := baseFrame("HT-01", domain.AssetHaulTruck, domain.ZoneOpenPit, 2, t0.Add(30*time.Second))
+		f2.CoolantTempC = domain.Float64Ptr(95.0)
+		f2.OilPressureKPa = domain.Float64Ptr(170.0)
+		f2.VibrationRMSMmS = domain.Float64Ptr(6.0)
+		f2.TireTKPH = domain.Float64Ptr(900.0)
+		// Stopped frame with oil=0 must NOT lower MinOilPressureKPa
+		f3 := baseFrame("HT-01", domain.AssetHaulTruck, domain.ZoneOpenPit, 3, t0.Add(60*time.Second))
+		f3.Running = false
+		f3.OilPressureKPa = domain.Float64Ptr(0.0)
+
+		s1 := baseFrame("SAG-01", domain.AssetSAGMill, domain.ZoneConcentrator, 1, t0)
+		s1.ThroughputTph = domain.Float64Ptr(1000.0)
+		s1.PowerMW = domain.Float64Ptr(14.0) // 14 kWh/t
+
+		// Low throughput frame must NOT inflate PeakSpecificEnergy
+		s2 := baseFrame("SAG-01", domain.AssetSAGMill, domain.ZoneConcentrator, 2, t0.Add(30*time.Second))
+		s2.ThroughputTph = domain.Float64Ptr(400.0)
+		s2.PowerMW = domain.Float64Ptr(12.0) // 30 kWh/t ignored
+
+		// Matte temp: freeze excursion 1160 deviates 85 from 1245 vs normal 1250 deviates 5 -> peak is 1160
+		m1 := baseFrame("SM-01", domain.AssetFlashFurnace, domain.ZoneSmelter, 1, t0)
+		m1.MatteTempC = domain.Float64Ptr(1160.0)
+		m2 := baseFrame("SM-01", domain.AssetFlashFurnace, domain.ZoneSmelter, 2, t0.Add(30*time.Second))
+		m2.MatteTempC = domain.Float64Ptr(1250.0)
+
+		_, summaries, series := eng.EvaluateStreamWithOptions([]domain.TelemetryFrame{f1, f2, f3, s1, s2, m1, m2}, 0, nil, rules.EvaluateOptions{})
+		if len(summaries) != 4 {
+			t.Fatalf("expected 4 summaries, got %d", len(summaries))
+		}
+		wantOrder := []string{"HT-01", "CR-01", "SAG-01", "SM-01"}
+		for i, id := range wantOrder {
+			if summaries[i].Asset.ID != id {
+				t.Fatalf("summary[%d] = %s, want value-chain order %v", i, summaries[i].Asset.ID, wantOrder)
+			}
+		}
+
+		ht := summaries[0]
+		if ht.PeakCoolantTempC == nil || *ht.PeakCoolantTempC != 112.5 {
+			t.Errorf("PeakCoolantTempC = %v, want 112.5", ht.PeakCoolantTempC)
+		}
+		if ht.PeakTireTKPH == nil || *ht.PeakTireTKPH != 1200.0 {
+			t.Errorf("PeakTireTKPH = %v, want 1200.0", ht.PeakTireTKPH)
+		}
+		if ht.PeakVibrationMmS == nil || *ht.PeakVibrationMmS != 6.0 {
+			t.Errorf("PeakVibrationMmS = %v, want 6.0", ht.PeakVibrationMmS)
+		}
+		if ht.MinOilPressureKPa == nil || *ht.MinOilPressureKPa != 170.0 {
+			t.Errorf("MinOilPressureKPa = %v, want 170.0", ht.MinOilPressureKPa)
+		}
+		if ht.WorstAlertSummary == "" || ht.WorstMetricLabel == "" {
+			t.Errorf("expected WorstAlertSummary and WorstMetricLabel on HT-01, got %q / %q", ht.WorstAlertSummary, ht.WorstMetricLabel)
+		}
+		if len(series["HT-01"]) != 3 || series["HT-01"][1].VibrationEWMA == nil {
+			t.Errorf("expected 3 series points with EWMA for HT-01, got %+v", series["HT-01"])
+		}
+
+		sag := summaries[2]
+		if sag.PeakSpecificEnergy == nil || *sag.PeakSpecificEnergy != 14.0 {
+			t.Errorf("PeakSpecificEnergy = %v, want 14.0", sag.PeakSpecificEnergy)
+		}
+		if len(series["SAG-01"]) != 2 || series["SAG-01"][0].SpecificEnergy == nil || *series["SAG-01"][0].SpecificEnergy != 14.0 {
+			t.Errorf("expected SpecificEnergy=14.0 on SAG-01 series, got %+v", series["SAG-01"])
+		}
+
+		sm := summaries[3]
+		if sm.PeakMatteTempC == nil || *sm.PeakMatteTempC != 1160.0 {
+			t.Errorf("PeakMatteTempC = %v, want 1160.0 (largest deviation from 1245)", sm.PeakMatteTempC)
+		}
+
+		// Fold reconciliation alert into healthy CR-01 via ApplyAlertsToAssetSummaries
+		extra := []domain.Alert{
+			{
+				ID:            "ALT-REC-1",
+				RuleID:        "BIJIH013",
+				RuleTitle:     "Pit-to-Crusher Haulage Tonnage Variance",
+				Severity:      domain.SeverityHigh,
+				AssetID:       "CR-01",
+				MetricName:    "haulage_variance_bps",
+				ObservedValue: 4.5,
+				Unit:          "%",
+			},
+		}
+		updated := rules.ApplyAlertsToAssetSummaries(summaries, extra)
+		cr := updated[1]
+		if cr.Asset.ID != "CR-01" || cr.Status != "WARNING" || cr.HealthScore != 91 || cr.AlertCount != 1 {
+			t.Fatalf("expected CR-01 updated to WARNING/91/1 alert, got %+v", cr)
+		}
+		if cr.WorstAlertSummary == "" || cr.WorstMetricLabel == "" {
+			t.Fatalf("expected worst summary/label on CR-01, got %q / %q", cr.WorstAlertSummary, cr.WorstMetricLabel)
+		}
+		// Original slice must remain unmutated
+		if summaries[1].AlertCount != 0 {
+			t.Fatalf("ApplyAlertsToAssetSummaries mutated caller slice")
+		}
+	})
 }

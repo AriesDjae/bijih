@@ -179,6 +179,28 @@ var catalog = []domain.RuleMeta{
 		SAPDamageCode:      "EFF-FUEL",
 		SAPNotifType:       "M3",
 	},
+	{
+		ID:                 "BIJIH017",
+		Title:              "Flash Smelting Furnace Matte Temperature Out-of-Band",
+		Category:           domain.CategoryPredictive,
+		Severity:           domain.SeverityCritical,
+		Description:        "Triggered when double-flash smelting furnace matte temperature drops below 1180 C (freeze risk) or reaches >= 1310 C (refractory lining breach).",
+		RecommendedAction:  "Adjust oxygen-enriched concentrate burner feed and lance cooling immediately; inspect furnace refractory thermocouples.",
+		GeneratesWorkOrder: true,
+		SAPDamageCode:      "SMELT-MAT",
+		SAPNotifType:       "M2",
+	},
+	{
+		ID:                 "BIJIH018",
+		Title:              "Smelter Recovery, Solids Conservation, or Gold Balance Breach",
+		Category:           domain.CategoryReconciliation,
+		Severity:           domain.SeverityHigh,
+		Description:        "Triggered when double-flash smelter cathode copper recovery falls below 95.50%, dry solids conservation error exceeds 2.00%, or gold (Au) closure error exceeds 3.00%.",
+		RecommendedAction:  "Audit flash furnace slag copper losses, matte tapping weights, moisture belt scales, and precious-metals fire assays.",
+		GeneratesWorkOrder: true,
+		SAPDamageCode:      "REC-SMELT",
+		SAPNotifType:       "M1",
+	},
 }
 
 var catalogIndex = buildCatalogIndex()
@@ -191,7 +213,7 @@ func buildCatalogIndex() map[string]domain.RuleMeta {
 	return idx
 }
 
-// Catalog returns a copy of all 16 deterministic operational rules (BIJIH001-BIJIH016).
+// Catalog returns a copy of all 18 deterministic operational rules (BIJIH001-BIJIH018).
 func Catalog() []domain.RuleMeta {
 	out := make([]domain.RuleMeta, len(catalog))
 	copy(out, catalog)

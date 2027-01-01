@@ -46,7 +46,7 @@ func TestRoundtripAppendReopenReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open new spool: %v", err)
 	}
-	if openStats != (domain.IngestStats{}) {
+	if !reflect.DeepEqual(openStats, domain.IngestStats{}) {
 		t.Fatalf("expected zero stats on new spool, got %+v", openStats)
 	}
 
@@ -84,10 +84,10 @@ func TestRoundtripAppendReopenReplay(t *testing.T) {
 	}
 	defer func() { _ = sp2.Close() }()
 
-	if reopenStats != batchStats {
+	if !reflect.DeepEqual(reopenStats, batchStats) {
 		t.Fatalf("reopen stats mismatch: got %+v, want %+v", reopenStats, batchStats)
 	}
-	if sp2.Stats() != reopenStats {
+	if !reflect.DeepEqual(sp2.Stats(), reopenStats) {
 		t.Fatalf("Stats() mismatch: got %+v, want %+v", sp2.Stats(), reopenStats)
 	}
 

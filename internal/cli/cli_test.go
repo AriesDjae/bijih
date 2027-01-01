@@ -97,8 +97,8 @@ func TestCLIRulesReconcileAndBench(t *testing.T) {
 		t.Fatalf("rules failed: %d %s", code, stderr.String())
 	}
 	var cat []domain.RuleMeta
-	if err := json.Unmarshal(stdout.Bytes(), &cat); err != nil || len(cat) != 16 {
-		t.Fatalf("expected 16 rules, got len=%d err=%v", len(cat), err)
+	if err := json.Unmarshal(stdout.Bytes(), &cat); err != nil || len(cat) != 18 {
+		t.Fatalf("expected 18 rules, got len=%d err=%v", len(cat), err)
 	}
 
 	stdout.Reset()
