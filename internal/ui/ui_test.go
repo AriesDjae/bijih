@@ -301,7 +301,7 @@ func TestUIEndpointsAndSecurityHeaders(t *testing.T) {
 		ct   string
 		sub  string
 	}{
-		{"/", "text/html", "BIJIH OT/IT CONTROL CONSOLE"},
+		{"/", "text/html", "Bijih — Mining &amp; Smelter Operations Console"},
 		{"/assets/style.css", "text/css", "--copper"},
 		{"/assets/app.js", "application/javascript", "document.createElement"},
 	} {
