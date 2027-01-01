@@ -4,40 +4,40 @@
   /* ==================== CONSTANTS & DOMAIN HELPERS ==================== */
 
   const PERSONAS = {
-    k3_supervisor: { actor: 'rina-pratama', name: 'Rina Pratama', roleLabel: 'K3 Supervisor' },
-    maintenance_planner: { actor: 'budi-santoso', name: 'Budi Santoso', roleLabel: 'Maintenance Planner' },
-    shift_lead: { actor: 'dian-kusuma', name: 'Dian Kusuma', roleLabel: 'Shift Lead' },
-    plant_engineer: { actor: 'hendra-wijaya', name: 'Hendra Wijaya', roleLabel: 'Plant Engineer' }
+    k3_supervisor: { actor: 'rina-pratama', name: 'Rina', fullName: 'Rina Pratama', roleLabel: 'K3 Supervisor', shortLabel: 'Rina · K3' },
+    maintenance_planner: { actor: 'budi-santoso', name: 'Budi', fullName: 'Budi Santoso', roleLabel: 'Maintenance Planner', shortLabel: 'Budi · Maint.' },
+    shift_lead: { actor: 'dian-kusuma', name: 'Dian', fullName: 'Dian Kusuma', roleLabel: 'Shift Lead', shortLabel: 'Dian · Lead' },
+    plant_engineer: { actor: 'hendra-wijaya', name: 'Hendra', fullName: 'Hendra Wijaya', roleLabel: 'Plant Engineer', shortLabel: 'Hendra · Plant' }
   };
 
   const STAGES = [
-    { zone: 'open_pit', label: 'Open Pit', desc: 'Excavate & haul copper-gold ore' },
-    { zone: 'crushing', label: 'Crushing', desc: 'Primary crush rock to mill size' },
-    { zone: 'concentrator', label: 'Concentrator', desc: 'Grind & separate Cu-Au concentrate' },
-    { zone: 'smelter', label: 'Double-Flash Smelter', desc: 'Refine to 99.99% Cu cathode & Dore Au' }
+    { zone: 'open_pit', code: '01', short: 'PIT', label: 'Open Pit' },
+    { zone: 'crushing', code: '02', short: 'CRUSH', label: 'Crushing' },
+    { zone: 'concentrator', code: '03', short: 'MILL', label: 'Concentrator' },
+    { zone: 'smelter', code: '04', short: 'SMELT', label: 'Smelter' }
   ];
 
   const METRIC_DEFS = [
-    { key: 'coolant_temp_c', label: 'Coolant Temp', unit: 'C', limit: 108, limitDir: 'high', colorKey: 'crit' },
-    { key: 'vibration_mms', label: 'Vibration + EWMA', unit: 'mm/s', limit: 7.5, limitDir: 'high', ewmaKey: 'vibration_ewma', colorKey: 'copper' },
-    { key: 'tire_tkph', label: 'Tire TKPH', unit: 'TKPH', limit: 1150, limitDir: 'high', colorKey: 'warn' },
-    { key: 'oil_pressure_kpa', label: 'Oil Pressure', unit: 'kPa', limit: 180, limitDir: 'low', colorKey: 'info' },
-    { key: 'fatigue_score', label: 'Operator Fatigue', unit: 'pts', limit: 85, limitDir: 'high', colorKey: 'crit' },
-    { key: 'so2_ppm', label: 'Off-Gas SO2', unit: 'ppm', limit: 250, limitDir: 'high', colorKey: 'crit' },
-    { key: 'matte_temp_c', label: 'Matte Temp', unit: 'C', limit: 1310, limitLow: 1180, limitDir: 'band', colorKey: 'copper' },
-    { key: 'specific_energy_kwh_per_t', label: 'SAG Specific Energy', unit: 'kWh/t', limit: 15.0, limitDir: 'high', colorKey: 'warn' },
-    { key: 'speed_kmh', label: 'Haul Speed', unit: 'km/h', limit: 35, limitDir: 'high', colorKey: 'info' },
+    { key: 'coolant_temp_c', label: 'Coolant', unit: '°C', limit: 108, limitDir: 'high', colorKey: 'crit' },
+    { key: 'vibration_mms', label: 'Vibration', unit: 'mm/s', limit: 7.5, limitDir: 'high', ewmaKey: 'vibration_ewma', colorKey: 'copper' },
+    { key: 'tire_tkph', label: 'TKPH', unit: 'TKPH', limit: 1150, limitDir: 'high', colorKey: 'warn' },
+    { key: 'oil_pressure_kpa', label: 'Oil Press.', unit: 'kPa', limit: 180, limitDir: 'low', colorKey: 'info' },
+    { key: 'fatigue_score', label: 'Fatigue', unit: 'pts', limit: 85, limitDir: 'high', colorKey: 'crit' },
+    { key: 'so2_ppm', label: 'SO2', unit: 'ppm', limit: 250, limitDir: 'high', colorKey: 'crit' },
+    { key: 'matte_temp_c', label: 'Matte', unit: '°C', limit: 1310, limitLow: 1180, limitDir: 'band', colorKey: 'copper' },
+    { key: 'specific_energy_kwh_per_t', label: 'SAG Energy', unit: 'kWh/t', limit: 15.0, limitDir: 'high', colorKey: 'warn' },
+    { key: 'speed_kmh', label: 'Speed', unit: 'km/h', limit: 35, limitDir: 'high', colorKey: 'info' },
     { key: 'payload_tonnes', label: 'Payload', unit: 't', limit: null, limitDir: 'none', colorKey: 'ok' }
   ];
 
   const SCENARIO_LABELS = {
-    nominal: 'Nominal Shift',
+    nominal: 'Nominal',
     fault_shift: 'Fault Shift',
     outage_storm: 'Outage Storm',
     smelter_upset: 'Smelter Upset',
-    upload_csv: 'Uploaded CSV',
-    upload_ndjson: 'Uploaded NDJSON',
-    what_if: 'What-If Balance',
+    upload_csv: 'CSV Upload',
+    upload_ndjson: 'NDJSON Upload',
+    what_if: 'What-If',
     live_stream: 'Live Gateway'
   };
 
@@ -155,9 +155,11 @@
     loadRunSeq: 0,
     syncRunsSeq: 0,
     softRefreshSeq: 0,
+    diffSeq: 0,
     syncRunsTimer: 0,
     softRefreshTimer: 0,
     liveStateTimer: 0,
+    resizeTimer: 0,
     burstSeed: 42,
     rules: [],
     rulesModalOpener: null,
@@ -167,6 +169,12 @@
     searchQuery: '',
     busyWOs: new Set(),
     woNotes: new Map(),
+    expandedNoteWO: null, // { woId, action }
+
+    // Overview interactive bullet chart
+    bulletRows: [],
+    bulletHoverIdx: -1,
+    sparklineEntries: [],
 
     // Inspector Sheet
     inspectorOpen: false,
@@ -212,6 +220,7 @@
     // Compare & Audit
     diffBaseId: '',
     diffCandId: '',
+    lastDiffPayload: null,
     tamperedSeq: 0,
 
     // Flow conduit animation
@@ -236,7 +245,7 @@
     expJson: document.getElementById('exp-json'),
     btnOpenRules: document.getElementById('btn-open-rules'),
 
-    tabButtons: Array.from(document.querySelectorAll('.seg-btn[role="tab"]')),
+    tabButtons: Array.from(document.querySelectorAll('.nav-tab[role="tab"]')),
     panels: {
       overview: document.getElementById('panel-overview'),
       live: document.getElementById('panel-live'),
@@ -249,18 +258,13 @@
     liveNavDot: document.getElementById('live-nav-dot'),
 
     // Overview
-    verdictHero: document.getElementById('verdict-hero'),
+    telemetryStrip: document.getElementById('telemetry-strip'),
+    healthGaugeCanvas: document.getElementById('health-gauge-canvas'),
     verdictPill: document.getElementById('verdict-pill'),
     verdictMeta: document.getElementById('verdict-meta'),
-    verdictImpact: document.getElementById('verdict-impact'),
-    verdictScore: document.getElementById('verdict-score'),
     verdictHeadline: document.getElementById('verdict-headline'),
-    verdictSummary: document.getElementById('verdict-summary'),
-    verdictValuation: document.getElementById('verdict-valuation'),
-    verdictActions: document.getElementById('verdict-actions'),
-    ctaReviewActions: document.getElementById('cta-review-actions'),
-    ctaWatchLive: document.getElementById('cta-watch-live'),
-    ctaHandover: document.getElementById('cta-handover'),
+    verdictImpact: document.getElementById('verdict-impact'),
+    severityBarCanvas: document.getElementById('severity-bar-canvas'),
     kpiAssetsVal: document.getElementById('kpi-assets-val'),
     kpiAssetsSub: document.getElementById('kpi-assets-sub'),
     kpiRecoveryVal: document.getElementById('kpi-recovery-val'),
@@ -269,13 +273,15 @@
     kpiClosureSub: document.getElementById('kpi-closure-sub'),
     kpiWalVal: document.getElementById('kpi-wal-val'),
     kpiWalSub: document.getElementById('kpi-wal-sub'),
-    btnToggleGlossary: document.getElementById('btn-toggle-glossary'),
-    glossaryStrip: document.getElementById('glossary-strip'),
+    ctaWatchLive: document.getElementById('cta-watch-live'),
+    ctaHandover: document.getElementById('cta-handover'),
     flowConduitCanvas: document.getElementById('flow-conduit-canvas'),
     stageGrid: document.getElementById('stage-grid'),
+    bulletModeTag: document.getElementById('bullet-mode-tag'),
+    bulletChartCanvas: document.getElementById('bullet-chart-canvas'),
     decisionSection: document.getElementById('decision-section'),
     activePersonaLabel: document.getElementById('active-persona-label'),
-    subSegButtons: Array.from(document.querySelectorAll('.sub-seg-btn')),
+    subTabs: Array.from(document.querySelectorAll('.sub-tab')),
     btnViewMatrix: document.getElementById('btn-view-matrix'),
     filterZone: document.getElementById('filter-zone'),
     filterSearch: document.getElementById('filter-search'),
@@ -305,13 +311,16 @@
     replayStageStrip: document.getElementById('replay-stage-strip'),
     btnClearFeed: document.getElementById('btn-clear-feed'),
     liveEventFeed: document.getElementById('live-event-feed'),
+    chaosLteLed: document.getElementById('chaos-lte-led'),
     chaosLteBadge: document.getElementById('chaos-lte-badge'),
     btnChaosLte: document.getElementById('btn-chaos-lte'),
     btnChaosFlush: document.getElementById('btn-chaos-flush'),
     btnChaosBurst: document.getElementById('btn-chaos-burst'),
+    chaosWalLed: document.getElementById('chaos-wal-led'),
     chaosWalBadge: document.getElementById('chaos-wal-badge'),
     chaosWalResult: document.getElementById('chaos-wal-result'),
     btnChaosTorn: document.getElementById('btn-chaos-torn'),
+    chaosSapLed: document.getElementById('chaos-sap-led'),
     chaosSapBadge: document.getElementById('chaos-sap-badge'),
     btnChaosSap: document.getElementById('btn-chaos-sap'),
     uploadDropzone: document.getElementById('upload-dropzone'),
@@ -326,12 +335,7 @@
     sankeyHoverReadout: document.getElementById('sankey-hover-readout'),
     balanceVerdictPill: document.getElementById('balance-verdict-pill'),
     sankeyCanvas: document.getElementById('sankey-canvas'),
-    balCuRec: document.getElementById('bal-cu-rec'),
-    balAuRec: document.getElementById('bal-au-rec'),
-    balCuClose: document.getElementById('bal-cu-close'),
-    balSolids: document.getElementById('bal-solids'),
-    balSmelterRec: document.getElementById('bal-smelter-rec'),
-    balFuelDrift: document.getElementById('bal-fuel-drift'),
+    balanceGaugesCanvas: document.getElementById('balance-gauges-canvas'),
     balanceAlertsList: document.getElementById('balance-alerts-list'),
     whatifImpactVal: document.getElementById('whatif-impact-val'),
     slMoisture: document.getElementById('sl-moisture'),
@@ -361,11 +365,7 @@
     diffCandSelect: document.getElementById('diff-cand-select'),
     btnDiffSwap: document.getElementById('btn-diff-swap'),
     diffVerdictBanner: document.getElementById('diff-verdict-banner'),
-    diffScoreDelta: document.getElementById('diff-score-delta'),
-    diffScoreSub: document.getElementById('diff-score-sub'),
-    diffCritDelta: document.getElementById('diff-crit-delta'),
-    diffRecDelta: document.getElementById('diff-rec-delta'),
-    diffCloseDelta: document.getElementById('diff-close-delta'),
+    diffChartCanvas: document.getElementById('diff-chart-canvas'),
     diffNewList: document.getElementById('diff-new-list'),
     diffResolvedList: document.getElementById('diff-resolved-list'),
     auditChainPill: document.getElementById('audit-chain-pill'),
@@ -457,7 +457,7 @@
     el.toastStack.appendChild(item);
     window.setTimeout(() => {
       if (item.parentNode) item.parentNode.removeChild(item);
-    }, 4200);
+    }, 4000);
   }
 
   function readCssVar(name, fallback) {
@@ -465,20 +465,51 @@
     return val || fallback;
   }
 
-  function fmtPct(bps) {
-    return (Number(bps || 0) / 100).toFixed(2) + '%';
+  function palette() {
+    return {
+      ground: readCssVar('--bg-ground', '#F3F1EC'),
+      surface: readCssVar('--surface', '#FFFFFF'),
+      recess: readCssVar('--surface-recess', '#EAE7DF'),
+      hairline: readCssVar('--hairline', '#DDD9CE'),
+      hairlineStrong: readCssVar('--hairline-strong', '#C8C3B6'),
+      ink: readCssVar('--ink', '#141619'),
+      ink2: readCssVar('--ink-2', '#3D4249'),
+      muted: readCssVar('--ink-muted', '#5C626B'),
+      copper: readCssVar('--copper', '#B8521E'),
+      copperTint: readCssVar('--copper-tint', 'rgba(184,82,30,0.10)'),
+      gold: readCssVar('--gold', '#9E7610'),
+      goldTint: readCssVar('--gold-tint', 'rgba(158,118,16,0.11)'),
+      crit: readCssVar('--crit', '#C8232C'),
+      critTint: readCssVar('--crit-tint', 'rgba(200,35,44,0.09)'),
+      warn: readCssVar('--warn', '#B56700'),
+      warnTint: readCssVar('--warn-tint', 'rgba(181,103,0,0.10)'),
+      ok: readCssVar('--ok', '#18794E'),
+      okTint: readCssVar('--ok-tint', 'rgba(24,121,78,0.09)'),
+      info: readCssVar('--info', '#235A9E')
+    };
+  }
+
+  function fmtPct(bps, digits) {
+    const d = digits === undefined ? 2 : digits;
+    return (Number(bps || 0) / 100).toFixed(d) + '%';
   }
 
   function fmtBytes(n) {
     const v = Number(n || 0);
-    if (v >= 1048576) return (v / 1048576).toFixed(2) + ' MB';
+    if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB';
     if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
     return v + ' B';
   }
 
-  function fmtUSD(n) {
+  function fmtUSDCompact(n) {
     const v = Math.round(Number(n || 0));
+    if (v >= 1000000) return '$' + (v / 1000000).toFixed(2) + 'M';
+    if (v >= 10000) return '$' + Math.round(v / 1000) + 'k';
     return '$' + v.toLocaleString('en-US');
+  }
+
+  function fmtUSD(n) {
+    return '$' + Math.round(Number(n || 0)).toLocaleString('en-US');
   }
 
   function fmtShortDate(iso) {
@@ -512,6 +543,23 @@
     return 'ok';
   }
 
+  function severityShape(sev) {
+    const s = String(sev || '').toUpperCase();
+    if (s === 'CRITICAL' || s === 'P1') return '\u25A0'; // solid square
+    if (s === 'HIGH' || s === 'MEDIUM' || s === 'WARNING' || s === 'STALE' || s === 'P2') return '\u25B2'; // triangle
+    return '\u25CF'; // circle
+  }
+
+  function severityRank(sev) {
+    switch (String(sev || '').toUpperCase()) {
+      case 'CRITICAL': return 4;
+      case 'HIGH': return 3;
+      case 'MEDIUM': return 2;
+      case 'LOW': return 1;
+      default: return 0;
+    }
+  }
+
   function woStatusTone(st) {
     if (st === 'DISPATCHED' || st === 'CLOSED') return 'ok';
     if (st === 'FAILED_DLQ') return 'crit';
@@ -520,15 +568,15 @@
     return 'warn';
   }
 
-  function woStatusHuman(wo) {
+  function woStatusCompact(wo) {
     switch (wo.status) {
-      case 'DRAFT': return 'Draft · Needs Approval';
-      case 'APPROVED': return 'Approved · Ready for SAP';
-      case 'DELIVERING': return 'Delivering to SAP...';
-      case 'DISPATCHED': return 'In SAP PM' + (wo.external_erp_order_id ? ' (' + wo.external_erp_order_id + ')' : '');
-      case 'CLOSED': return 'Closed';
-      case 'REJECTED': return 'Rejected';
-      case 'FAILED_DLQ': return 'SAP Failed (DLQ)';
+      case 'DRAFT': return 'DRAFT';
+      case 'APPROVED': return 'APPROVED';
+      case 'DELIVERING': return 'DELIVERING';
+      case 'DISPATCHED': return wo.external_erp_order_id || 'DISPATCHED';
+      case 'CLOSED': return 'CLOSED';
+      case 'REJECTED': return 'REJECTED';
+      case 'FAILED_DLQ': return 'DLQ';
       default: return wo.status;
     }
   }
@@ -568,30 +616,44 @@
     return { ctx, width, height };
   }
 
-  /* ==================== THEME & HASH ROUTING ==================== */
+  function roundRectPath(ctx, x, y, w, hVal, r) {
+    const rad = Math.min(r, w / 2, hVal / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + hVal, rad);
+    ctx.arcTo(x + w, y + hVal, x, y + hVal, rad);
+    ctx.arcTo(x, y + hVal, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  /* ==================== THEME (DEFAULT: LIGHT MINERAL LIMESTONE) ==================== */
 
   function initTheme() {
-    let saved = 'dark';
+    let saved = 'light';
     try {
-      saved = localStorage.getItem('bijih-theme') || 'dark';
+      const stored = localStorage.getItem('bijih-theme');
+      if (stored === 'dark' || stored === 'light') {
+        saved = stored;
+      }
     } catch (_e) {
-      saved = 'dark';
+      saved = 'light';
     }
-    applyTheme(saved === 'light' ? 'light' : 'dark');
+    applyTheme(saved);
   }
 
   function applyTheme(mode) {
-    if (mode === 'light') {
-      document.documentElement.dataset.theme = 'light';
-      el.themeIconLabel.textContent = 'Dark';
+    if (mode === 'dark') {
+      document.documentElement.dataset.theme = 'dark';
+      el.themeIconLabel.textContent = 'Light';
     } else {
       delete document.documentElement.dataset.theme;
-      el.themeIconLabel.textContent = 'Light';
+      el.themeIconLabel.textContent = 'Dark';
     }
     try {
       localStorage.setItem('bijih-theme', mode);
     } catch (_e) {
-      // ignore storage quota or privacy restrictions
+      // ignore storage errors
     }
     redrawVisibleCanvases();
   }
@@ -757,20 +819,39 @@
     if (seq !== state.loadRunSeq) return;
     state.currentRunId = run.run_id;
     state.currentRun = run;
+    state.expandedNoteWO = null;
     state.tamperedSeq = 0;
     el.tamperResultBanner.classList.add('hidden');
     el.runSelect.value = run.run_id;
     updateDeleteButtonVisibility();
     updateExportLinks(run.run_id);
+
+    // Keep Compare & Audit targeted at the active shift vs nominal/baseline shift
+    if (state.runs.length >= 2) {
+      state.diffCandId = run.run_id;
+      const seedNom = state.runs.find((r) => r.run_id === 'seed-nominal' && r.run_id !== run.run_id);
+      const anyNom = state.runs.find((r) => r.scenario === 'nominal' && r.run_id !== run.run_id);
+      const otherRun = state.runs.find((r) => r.run_id !== run.run_id);
+      const chosenBase = seedNom || anyNom || otherRun;
+      if (chosenBase) {
+        state.diffBaseId = chosenBase.run_id;
+      }
+      el.diffBaseSelect.value = state.diffBaseId;
+      el.diffCandSelect.value = state.diffCandId;
+    } else if (state.runs.length === 1) {
+      state.diffBaseId = run.run_id;
+      state.diffCandId = run.run_id;
+      el.diffBaseSelect.value = state.diffBaseId;
+      el.diffCandSelect.value = state.diffCandId;
+    }
+
     syncWhatIfFromRun(run);
     prepareReplayTicksFromRun(run);
     renderOverview(run);
     renderBalanceFromWhatIf(
       run.reconciliation || undefined,
       run.reconciliation && run.verdict ? run.verdict.estimated_impact_usd : undefined,
-      run.reconciliation
-        ? 'Showing exact shift mass balance from Go math/big engine. Drag sliders to explore What-If scenarios.'
-        : 'No shift assay attached — exploring interactive What-If sandbox.'
+      run.reconciliation ? 'Exact shift mass balance (Go int64)' : 'No shift assay · What-If sandbox'
     );
     renderAuditSection(run);
     updateNavBadges(run);
@@ -781,6 +862,7 @@
       runDiffComparison();
     }
     writeHashParams();
+    window.requestAnimationFrame(() => redrawVisibleCanvases());
   }
 
   function updateExportLinks(runId) {
@@ -819,178 +901,1334 @@
     el.badgeAudit.classList.toggle('hidden', auditCount === 0);
   }
 
-  /* ==================== WORKSPACE 1: OVERVIEW ==================== */
+  /* ==================== WORKSPACE 1: OVERVIEW + 4 CANVASES ==================== */
+
+  function buildCompactVerdictHeadline(run, level) {
+    const alerts = Array.isArray(run.alerts) ? run.alerts : [];
+    let critCount = 0;
+    let highCount = 0;
+    let medCount = 0;
+    for (const a of alerts) {
+      const s = String(a.severity || '').toUpperCase();
+      if (s === 'CRITICAL') critCount++;
+      else if (s === 'HIGH') highCount++;
+      else if (s === 'MEDIUM') medCount++;
+    }
+    const reconImbalanced = Boolean(run.reconciliation && !run.reconciliation.balanced);
+    const assetCount = Array.isArray(run.assets) ? run.assets.length : 0;
+
+    if (level === 'CRITICAL') {
+      if (critCount > 0 && reconImbalanced) {
+        return critCount + (critCount === 1 ? ' emergency' : ' emergencies') + ' · Cu imbalance';
+      }
+      if (critCount > 0) {
+        return critCount + (critCount === 1 ? ' emergency' : ' emergencies') + ' active';
+      }
+      if (reconImbalanced) {
+        return 'Major metal imbalance';
+      }
+      return 'Site health critical (' + run.health_score + '/100)';
+    }
+    if (level === 'ATTENTION') {
+      if (highCount > 0 && medCount > 0) {
+        return highCount + ' high · ' + medCount + ' medium alerts';
+      }
+      if (highCount > 0) {
+        return highCount + ' high-priority ' + (highCount === 1 ? 'alert' : 'alerts');
+      }
+      if (medCount > 0) {
+        return medCount + ' medium-priority ' + (medCount === 1 ? 'alert' : 'alerts');
+      }
+      if (reconImbalanced) {
+        return 'Metal balance review needed';
+      }
+      return 'Attention needed (' + run.health_score + '/100)';
+    }
+    return assetCount > 0 ? ('All ' + assetCount + ' units nominal') : 'All systems nominal';
+  }
 
   function renderOverview(run, opts) {
     const o = opts || {};
+    const alerts = Array.isArray(run.alerts) ? run.alerts : [];
     const verdict = run.verdict || {
-      level: run.health_score >= 85 ? 'SAFE' : (run.health_score >= 60 ? 'ATTENTION' : 'CRITICAL'),
-      headline: run.health_score >= 85 ? 'All monitored units are operating safely.' : 'Operational anomalies require supervisor review.',
-      summary: 'Review equipment cards and maintenance tickets below for next steps.',
-      key_actions: []
+      level: run.health_score >= 85 ? 'SAFE' : (run.health_score >= 50 ? 'ATTENTION' : 'CRITICAL'),
+      headline: run.health_score >= 85 ? 'All monitored units within safe limits.' : 'Operational anomalies require review.'
     };
-
     const level = verdict.level || 'SAFE';
-    el.verdictHero.dataset.level = level;
-    el.verdictPill.textContent = level === 'CRITICAL'
-      ? 'CRITICAL ACTION REQUIRED'
-      : (level === 'ATTENTION' ? 'NEEDS ATTENTION' : 'OPERATIONS NORMAL');
-    el.verdictPill.dataset.tone = level === 'CRITICAL' ? 'crit' : (level === 'ATTENTION' ? 'warn' : 'ok');
-    el.verdictMeta.textContent = scenarioLabel(run.scenario) + ' · ' + run.shift_id + ' · ' + fmtShortDate(run.created_at);
-    el.verdictScore.textContent = String(run.health_score);
-    el.verdictHeadline.textContent = verdict.headline || 'Shift summary loaded';
-    el.verdictSummary.textContent = verdict.summary || '';
+    const levelTone = level === 'CRITICAL' ? 'crit' : (level === 'ATTENTION' ? 'warn' : 'ok');
+
+    el.telemetryStrip.dataset.level = level;
+    el.verdictPill.textContent = severityShape(level === 'CRITICAL' ? 'CRITICAL' : (level === 'ATTENTION' ? 'WARNING' : 'OK')) +
+      ' ' + (level === 'CRITICAL' ? 'CRITICAL' : (level === 'ATTENTION' ? 'ATTENTION' : 'NORMAL'));
+    el.verdictPill.dataset.tone = levelTone;
+    el.verdictMeta.textContent = scenarioLabel(run.scenario) + ' · ' + alerts.length + ' ' + (alerts.length === 1 ? 'alert' : 'alerts');
+    el.verdictMeta.title = run.shift_id ? ('Shift ID: ' + run.shift_id) : '';
+    el.verdictHeadline.textContent = buildCompactVerdictHeadline(run, level);
+    el.verdictHeadline.title = verdict.headline || '';
 
     if (verdict.estimated_impact_usd && verdict.estimated_impact_usd > 0) {
-      el.verdictImpact.textContent = '~' + fmtUSD(verdict.estimated_impact_usd) + ' / shift at risk';
+      el.verdictImpact.textContent = fmtUSDCompact(verdict.estimated_impact_usd) + ' / shift';
+      el.verdictImpact.title = verdict.valuation_note || 'Illustrative estimate using reference metal prices.';
       el.verdictImpact.classList.remove('hidden');
     } else {
       el.verdictImpact.classList.add('hidden');
     }
-    if (verdict.valuation_note) {
-      el.verdictValuation.textContent = verdict.valuation_note;
-      el.verdictValuation.classList.remove('hidden');
-    } else {
-      el.verdictValuation.classList.add('hidden');
-    }
 
-    clearEl(el.verdictActions);
-    const keyActions = Array.isArray(verdict.key_actions) ? verdict.key_actions : [];
-    for (const act of keyActions) {
-      el.verdictActions.appendChild(h('li', { text: act }));
-    }
-
-    // 4-Card KPI Strip
+    // 4 Hairline Metric Cells
     const assets = Array.isArray(run.assets) ? run.assets : [];
     if (el.btnViewMatrix) {
       el.btnViewMatrix.textContent = 'All ' + assets.length + ' Units';
     }
     const healthyCount = assets.filter((a) => a.status === 'HEALTHY').length;
     const critAssetCount = assets.filter((a) => a.status === 'CRITICAL').length;
-    el.kpiAssetsVal.textContent = healthyCount + ' / ' + assets.length + ' ready';
+    el.kpiAssetsVal.textContent = healthyCount + '/' + assets.length;
     el.kpiAssetsVal.dataset.tone = critAssetCount > 0 ? 'crit' : (healthyCount < assets.length ? 'warn' : 'ok');
     el.kpiAssetsSub.textContent = critAssetCount > 0
-      ? (critAssetCount + ' critical unit' + (critAssetCount > 1 ? 's' : '') + ' need immediate intervention')
-      : (healthyCount === assets.length ? 'Every monitored pit, mill & smelter unit is healthy' : 'Some units have warnings or stale telemetry');
+      ? (critAssetCount + ' critical')
+      : (healthyCount === assets.length ? 'all nominal' : (assets.length - healthyCount) + ' watch');
 
     const rec = run.reconciliation;
     if (rec && rec.feed_cu_mg > 0) {
-      const cuStr = fmtPct(rec.cu_recovery_bps) + ' Cu';
-      const auStr = rec.feed_au_ug > 0 ? (' · ' + fmtPct(rec.au_recovery_bps) + ' Au') : '';
+      const cuStr = fmtPct(rec.cu_recovery_bps, 1);
+      const auStr = rec.feed_au_ug > 0 ? (' · ' + fmtPct(rec.au_recovery_bps, 1)) : '';
       el.kpiRecoveryVal.textContent = cuStr + auStr;
       el.kpiRecoveryVal.dataset.tone = rec.cu_recovery_bps < 8400 ? 'warn' : 'ok';
-      el.kpiRecoverySub.textContent = 'Target ' + fmtPct(rec.target_recovery_bps) + ' Cu · Smelter ' + fmtPct(rec.smelter_recovery_bps);
+      el.kpiRecoverySub.textContent = 'tgt ' + fmtPct(rec.target_recovery_bps, 0) + ' · smelt ' + fmtPct(rec.smelter_recovery_bps, 1);
 
-      el.kpiClosureVal.textContent = fmtPct(rec.closure_error_bps) + (rec.balanced ? ' Balanced' : ' Imbalanced');
+      el.kpiClosureVal.textContent = fmtPct(rec.closure_error_bps, 2);
       el.kpiClosureVal.dataset.tone = rec.balanced ? 'ok' : 'crit';
-      el.kpiClosureSub.textContent = 'Solids gap ' + fmtPct(rec.solids_closure_error_bps) + ' · Exact integer kg x ppm';
+      el.kpiClosureSub.textContent = rec.balanced ? 'within 2.5% limit' : 'gap > 2.5% limit';
     } else {
-      el.kpiRecoveryVal.textContent = 'Telemetry Only';
+      el.kpiRecoveryVal.textContent = 'N/A';
       el.kpiRecoveryVal.dataset.tone = 'muted';
-      el.kpiRecoverySub.textContent = 'Open Metal Balance for What-If calculator';
-      el.kpiClosureVal.textContent = 'No Assay Input';
+      el.kpiRecoverySub.textContent = 'telemetry only';
+      el.kpiClosureVal.textContent = 'N/A';
       el.kpiClosureVal.dataset.tone = 'muted';
-      el.kpiClosureSub.textContent = 'Uploaded telemetry has no shift assay batch';
+      el.kpiClosureSub.textContent = 'no assay batch';
     }
 
     const ing = run.ingest || {};
-    el.kpiWalVal.textContent = (ing.frames_accepted || 0) + ' / ' + (ing.frames_read || 0) + ' frames';
+    el.kpiWalVal.textContent = (ing.frames_accepted || 0) + '/' + (ing.frames_read || 0);
     el.kpiWalVal.dataset.tone = (ing.corrupt_frames_truncated || 0) > 0 ? 'warn' : 'ok';
-    el.kpiWalSub.textContent = (ing.duplicates_dropped || 0) + ' dupes blocked · ' +
-      (ing.corrupt_frames_truncated || 0) + ' crash tail fixed · ' + fmtBytes(ing.wal_bytes || 0);
+    el.kpiWalSub.textContent = (ing.duplicates_dropped || 0) + ' dup · ' + (ing.corrupt_frames_truncated || 0) + ' fixed';
 
     renderProcessFlow(run);
+    buildBulletData(run);
     if (!o.skipDecisionQueue) {
       renderDecisionQueue(run);
     }
+
+    drawHealthGauge(run);
+    drawSeverityBar(run);
     drawFlowConduit();
+    drawAllSparklines();
+    drawBulletChart();
+  }
+
+  /* ---- BAGAN #1: Calibrated Arc Health Gauge ---- */
+  function drawHealthGauge(run) {
+    if (state.tab !== 'overview' || !el.healthGaugeCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.healthGaugeCanvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    const score = Math.max(0, Math.min(100, Number(run ? run.health_score : 0)));
+    const cx = width * 0.5;
+    const bottomPad = height >= 86 ? 20 : 17;
+    const cy = height - bottomPad;
+    const r = Math.min(width * 0.39, cy - 11);
+
+    // Base neutral track
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = p.recess;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle zone reference bands on outer rim
+    const zones = [
+      { from: 0, to: 49, col: p.crit },
+      { from: 50, to: 84, col: p.warn },
+      { from: 85, to: 100, col: p.ok }
+    ];
+    for (const z of zones) {
+      const a0 = Math.PI + (z.from / 100) * Math.PI;
+      const a1 = Math.PI + (z.to / 100) * Math.PI;
+      ctx.save();
+      ctx.strokeStyle = z.col;
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 6, a0, a1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active filled arc
+    const toneCol = score < 50 ? p.crit : (score < 85 ? p.warn : p.ok);
+    const angle = Math.PI + (score / 100) * Math.PI;
+    if (score > 0) {
+      ctx.strokeStyle = toneCol;
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, Math.PI, angle);
+      ctx.stroke();
+    }
+
+    // Calibrated tick marks every 5 pts
+    for (let v = 0; v <= 100; v += 5) {
+      const a = Math.PI + (v / 100) * Math.PI;
+      const major = v % 25 === 0;
+      const rIn = r - (major ? 10 : 7);
+      const rOut = r - 4;
+      ctx.strokeStyle = major ? p.ink2 : p.hairlineStrong;
+      ctx.lineWidth = major ? 1.3 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+      ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
+      ctx.stroke();
+    }
+
+    // Precision outer-rim pointer needle (keeps inner score hub 100% unobstructed at 50)
+    const pIn = r - 11;
+    const pOut = r + 6;
+    ctx.strokeStyle = p.ink;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * pIn, cy + Math.sin(angle) * pIn);
+    ctx.lineTo(cx + Math.cos(angle) * pOut, cy + Math.sin(angle) * pOut);
+    ctx.stroke();
+
+    // Pointer marker dot on arc
+    ctx.fillStyle = toneCol;
+    ctx.strokeStyle = p.surface;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Center score readout + /100 caption
+    ctx.fillStyle = p.ink;
+    ctx.font = (width < 130 ? '800 20px ' : '800 23px ') + 'system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(String(score), cx, cy - 14);
+
+    ctx.fillStyle = p.muted;
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    ctx.fillText('/ 100', cx, cy - 1);
+
+    // 0 and 100 scale labels cleanly below arc baseline (~10px clearance so pointer never overlaps)
+    const scaleY = cy + (height >= 86 ? 9 : 8);
+    ctx.fillStyle = p.muted;
+    ctx.font = '600 9px ui-monospace, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'center';
+    ctx.fillText('0', Math.max(8, cx - r), scaleY);
+    ctx.fillText('100', Math.min(width - 12, cx + r), scaleY);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  /* ---- BAGAN #2: Alert Severity Distribution Bar ---- */
+  function drawSeverityBar(run) {
+    if (state.tab !== 'overview' || !el.severityBarCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.severityBarCanvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    const alerts = run && Array.isArray(run.alerts) ? run.alerts : [];
+    const counts = { CRIT: 0, HIGH: 0, MED: 0, LOW: 0 };
+    for (const a of alerts) {
+      const s = String(a.severity || '').toUpperCase();
+      if (s === 'CRITICAL') counts.CRIT++;
+      else if (s === 'HIGH') counts.HIGH++;
+      else if (s === 'MEDIUM') counts.MED++;
+      else counts.LOW++;
+    }
+    const total = counts.CRIT + counts.HIGH + counts.MED + counts.LOW;
+    const barY = 4;
+    const barH = 14;
+
+    if (total === 0) {
+      ctx.fillStyle = p.okTint;
+      ctx.strokeStyle = p.ok;
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, 0.5, barY, width - 1, barH, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = p.ok;
+      ctx.font = '700 10px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('\u25CF 0 ALERTS · NOMINAL SHIFT', 0, barY + barH + 16);
+      return;
+    }
+
+    const segs = [
+      { key: 'CRIT', label: '\u25A0 ' + counts.CRIT + ' CRIT', count: counts.CRIT, col: p.crit },
+      { key: 'HIGH', label: '\u25B2 ' + counts.HIGH + ' HIGH', count: counts.HIGH, col: p.copper },
+      { key: 'MED', label: '\u25B2 ' + counts.MED + ' MED', count: counts.MED, col: p.warn },
+      { key: 'LOW', label: '\u25CF ' + counts.LOW + ' LOW', count: counts.LOW, col: p.info }
+    ];
+
+    let x = 0;
+    const activeSegs = segs.filter((s) => s.count > 0);
+    const gap = 2;
+    const usableW = Math.max(10, width - gap * Math.max(0, activeSegs.length - 1));
+    activeSegs.forEach((s, idx) => {
+      const segW = idx === activeSegs.length - 1
+        ? Math.max(4, width - x)
+        : Math.max(6, Math.round((s.count / total) * usableW));
+      ctx.fillStyle = s.col;
+      roundRectPath(ctx, x, barY, segW, barH, 2);
+      ctx.fill();
+      x += segW + gap;
+    });
+
+    // Monospace counts underneath
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    let lx = 0;
+    const ly = barY + barH + 16;
+    for (const s of segs) {
+      if (s.count === 0 && width < 240) continue;
+      ctx.fillStyle = s.count > 0 ? s.col : p.muted;
+      ctx.fillText(s.label, lx, ly);
+      lx += ctx.measureText(s.label).width + 10;
+    }
+  }
+
+  /* ---- BAGAN #3: Mine-to-Smelter P&ID Process Flow + Inline Sparkline Tiles ---- */
+  function shortUnit(unit) {
+    const u = String(unit || '').trim();
+    if (!u) return '';
+    if (u === 'mm/s/sample') return 'mm/s·t';
+    if (u === 'C') return '°C';
+    if (u === 'frames') return 'fr';
+    if (u === 'samples') return 'smpl';
+    if (u === 'score') return 'pts';
+    return u;
+  }
+
+  function joinValUnit(numStr, unit) {
+    const u = shortUnit(unit);
+    if (!u) return numStr;
+    if (u === '%' || u === '°C') return numStr + u;
+    return numStr + ' ' + u;
+  }
+
+  function fmtMetricNum(v, unit) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '0';
+    const u = shortUnit(unit);
+    const abs = Math.abs(n);
+    if (u === 'fr' || u === 'smpl' || u === 'event') return Math.round(n).toString();
+    if (abs >= 200) return n.toFixed(0);
+    if (abs >= 10) {
+      if (Math.abs(n - Math.round(n)) < 0.05) return n.toFixed(0);
+      return n.toFixed(1);
+    }
+    if (Math.abs(n - Math.round(n)) < 0.005 && abs >= 2 && u !== '%' && u !== 'mm/s' && u !== 'mm/s·t') {
+      return n.toFixed(0);
+    }
+    return n.toFixed(2);
+  }
+
+  function highestAlertForAsset(run, assetId) {
+    if (!run || !Array.isArray(run.alerts) || !assetId) return null;
+    let best = null;
+    for (const a of run.alerts) {
+      if (a.asset_id !== assetId) continue;
+      if (!best) {
+        best = a;
+        continue;
+      }
+      const br = severityRank(best.severity);
+      const ar = severityRank(a.severity);
+      if (ar > br || (ar === br && (String(a.timestamp || '') > String(best.timestamp || '') || (a.timestamp === best.timestamp && String(a.id || '') < String(best.id || ''))))) {
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  function metricKeyForAlert(alert) {
+    if (!alert) return null;
+    const rid = String(alert.rule_id || '').toUpperCase();
+    switch (rid) {
+      case 'BIJIH001': return 'fatigue_score';
+      case 'BIJIH002': return 'speed_kmh';
+      case 'BIJIH003': return 'so2_ppm';
+      case 'BIJIH005': return 'vibration_mms';
+      case 'BIJIH006': return 'coolant_temp_c';
+      case 'BIJIH007': return 'tire_tkph';
+      case 'BIJIH008': return 'specific_energy_kwh_per_t';
+      case 'BIJIH009': return 'oil_pressure_kpa';
+      case 'BIJIH017': return 'matte_temp_c';
+      case 'BIJIH004':
+      case 'BIJIH010':
+      case 'BIJIH011':
+      case 'BIJIH012':
+      case 'BIJIH013':
+      case 'BIJIH014':
+      case 'BIJIH015':
+      case 'BIJIH016':
+      case 'BIJIH018':
+        return null;
+      default:
+        break;
+    }
+    const m = String(alert.metric_name || '').toLowerCase();
+    if (m.includes('fatigue') || m.includes('microsleep')) return 'fatigue_score';
+    if (m.includes('speed')) return 'speed_kmh';
+    if (m.includes('so2')) return 'so2_ppm';
+    if (m.includes('vib')) return 'vibration_mms';
+    if (m.includes('coolant')) return 'coolant_temp_c';
+    if (m.includes('tkph') || m.includes('tire')) return 'tire_tkph';
+    if (m.includes('specific_energy')) return 'specific_energy_kwh_per_t';
+    if (m.includes('oil')) return 'oil_pressure_kpa';
+    if (m.includes('matte')) return 'matte_temp_c';
+    return null;
+  }
+
+  function alertIsLowLimit(a) {
+    const rid = String(a.rule_id || '').toUpperCase();
+    const m = String(a.metric_name || a.rule_title || '').toLowerCase();
+    const obs = Number(a.observed_value);
+    if (rid === 'BIJIH009' || rid === 'BIJIH015') return true;
+    if (rid === 'BIJIH018' && m.includes('smelter')) return true;
+    if (rid === 'BIJIH017' && Number.isFinite(obs) && obs < 1200) return true;
+    return m.includes('oil') || m.includes('recovery') || (m.includes('matte') && Number.isFinite(obs) && obs < 1200);
+  }
+
+  function alertBreachPct(a) {
+    if (!a) return 100;
+    const rid = String(a.rule_id || '').toUpperCase();
+    if (rid === 'BIJIH001' && String(a.metric_name || '').toLowerCase() === 'microsleep') {
+      const fs = a.evidence && a.evidence.fatigue_score !== undefined ? Number(a.evidence.fatigue_score) : NaN;
+      if (Number.isFinite(fs) && fs > 0) return (fs / 85) * 100;
+      return 125;
+    }
+    const obs = Number(a.observed_value);
+    const thr = Number(a.threshold_value);
+    if (rid === 'BIJIH004' && (!Number.isFinite(obs) || obs <= 0)) {
+      return 150;
+    }
+    if (Number.isFinite(obs) && Number.isFinite(thr) && thr > 0) {
+      if (alertIsLowLimit(a) && obs > 0) {
+        return Math.max(8, (thr / obs) * 100);
+      }
+      return Math.max(8, (obs / thr) * 100);
+    }
+    return a.severity === 'CRITICAL' ? 124 : (a.severity === 'HIGH' ? 112 : 102);
   }
 
   function renderProcessFlow(run) {
     clearEl(el.stageGrid);
+    state.sparklineEntries = [];
     const assets = Array.isArray(run.assets) ? run.assets : [];
+    const seriesMap = run.telemetry_series || {};
     const knownZones = new Set(STAGES.map((s) => s.zone));
     const stagesToRender = STAGES.map((stage) => ({
       zone: stage.zone,
-      label: stage.label,
-      desc: stage.desc,
+      label: stage.code + ' ' + stage.label,
       stageAssets: assets.filter((a) => a.asset && a.asset.zone === stage.zone)
     }));
     const otherAssets = assets.filter((a) => a.asset && !knownZones.has(a.asset.zone));
     if (otherAssets.length > 0) {
       stagesToRender.push({
         zone: 'other',
-        label: 'Other / Unassigned Units',
-        desc: 'Custom uploaded or unzoned equipment',
+        label: '05 Other',
         stageAssets: otherAssets
       });
     }
 
     for (const stage of stagesToRender) {
       const stageAssets = stage.stageAssets;
-      const hasCrit = stageAssets.some((a) => a.status === 'CRITICAL');
-      const hasWarn = stageAssets.some((a) => a.status === 'WARNING' || a.status === 'STALE');
-      const tone = hasCrit ? 'crit' : (hasWarn ? 'warn' : 'ok');
-      const statusText = hasCrit ? 'CRITICAL' : (hasWarn ? 'WATCH' : (stageAssets.length ? 'NOMINAL' : 'IDLE'));
+      const healthy = stageAssets.filter((a) => a.status === 'HEALTHY').length;
+      const tilesWrap = h('div', { className: 'unit-tiles' });
 
-      const pillsCol = h('div', { className: 'unit-pills-col' });
       if (stageAssets.length === 0) {
-        pillsCol.appendChild(h('span', { className: 'stage-desc', text: 'No units reported in this shift.' }));
+        tilesWrap.appendChild(h('span', { className: 'mono-meta', text: 'Idle' }));
       } else {
         for (const summary of stageAssets) {
-          const metricLine = buildUnitPillMetric(summary);
-          const pill = h('button', {
+          const status = summary.status || 'HEALTHY';
+          const tone = severityTone(status);
+          const topAlert = highestAlertForAsset(run, summary.asset.id);
+          const pts = seriesMap[summary.asset.id] || [];
+          const sparkCanvas = h('canvas', {
+            className: 'unit-spark-canvas',
+            'aria-hidden': 'true'
+          });
+          const peakLabel = buildCompactUnitReading(summary, topAlert, pts);
+          const tile = h('button', {
             type: 'button',
-            className: 'unit-pill',
-            dataset: { status: summary.status || 'HEALTHY', assetId: summary.asset.id },
+            className: 'unit-tile',
+            dataset: { status, assetId: summary.asset.id },
+            title: summary.asset.name + (summary.worst_alert_summary ? (' — ' + summary.worst_alert_summary) : ''),
             onClick: (e) => openInspector(summary.asset.id, e.currentTarget)
           }, [
-            h('div', { className: 'unit-pill-top' }, [
-              h('span', { className: 'unit-pill-id', text: summary.asset.id }),
-              h('span', { className: 'unit-pill-score', text: summary.health_score + '/100' })
+            h('div', { className: 'unit-tile-top' }, [
+              h('span', { className: 'unit-tile-id' }, [
+                h('span', { className: 'shape-glyph', dataset: { tone }, text: severityShape(status) }),
+                summary.asset.id
+              ]),
+              h('span', { className: 'unit-tile-val', text: peakLabel })
             ]),
-            h('span', { className: 'unit-pill-metric', text: metricLine })
+            sparkCanvas
           ]);
-          pillsCol.appendChild(pill);
+          tilesWrap.appendChild(tile);
+          state.sparklineEntries.push({ canvas: sparkCanvas, summary, topAlert });
         }
       }
 
-      const card = h('div', { className: 'stage-card', dataset: { tone } }, [
-        h('div', { className: 'stage-head' }, [
-          h('span', { className: 'stage-name', text: stage.label }),
-          h('span', { className: 'status-pill', dataset: { tone }, text: statusText })
+      el.stageGrid.appendChild(h('div', { className: 'stage-col' }, [
+        h('div', { className: 'stage-col-head' }, [
+          h('span', { className: 'stage-col-name', text: stage.label }),
+          h('span', { className: 'stage-col-count', text: healthy + '/' + stageAssets.length })
         ]),
-        h('p', { className: 'stage-desc', text: stage.desc }),
-        pillsCol
-      ]);
-      el.stageGrid.appendChild(card);
+        tilesWrap
+      ]));
     }
   }
 
-  function buildUnitPillMetric(summary) {
+  function buildCompactUnitReading(summary, topAlert, pts) {
+    if (summary.status !== 'HEALTHY' && topAlert) {
+      const rid = String(topAlert.rule_id || '').toUpperCase();
+      const obs = Number(topAlert.observed_value);
+      const mLower = String(topAlert.metric_name || '').toLowerCase();
+
+      switch (rid) {
+        case 'BIJIH001': {
+          const evScore = topAlert.evidence && topAlert.evidence.fatigue_score !== undefined
+            ? Number(topAlert.evidence.fatigue_score)
+            : NaN;
+          let peakF = Number.isFinite(evScore) ? evScore : (mLower === 'fatigue_score' && Number.isFinite(obs) ? obs : NaN);
+          if (!Number.isFinite(peakF) && Array.isArray(pts)) {
+            for (const pt of pts) {
+              if (pt.fatigue_score !== undefined && pt.fatigue_score !== null) {
+                const v = Number(pt.fatigue_score);
+                if (!Number.isFinite(peakF) || v > peakF) peakF = v;
+              }
+            }
+          }
+          return Number.isFinite(peakF) ? ('Fatigue ' + Math.round(peakF)) : 'Microsleep';
+        }
+        case 'BIJIH002':
+          return (Number.isFinite(obs) ? obs.toFixed(1) : '35+') + ' km/h';
+        case 'BIJIH003':
+          return Math.round(summary.peak_so2_ppm !== undefined ? summary.peak_so2_ppm : obs) + ' ppm';
+        case 'BIJIH004':
+          return (Number.isFinite(obs) && obs > 0) ? (Math.round(obs) + 's gap') : '0 frames';
+        case 'BIJIH005': {
+          const v = summary.peak_vibration_mms !== undefined ? summary.peak_vibration_mms : obs;
+          return (Number.isFinite(v) ? (v >= 10 ? v.toFixed(1) : v.toFixed(2)) : '7.5') + ' mm/s';
+        }
+        case 'BIJIH006': {
+          const c = summary.peak_coolant_temp_c !== undefined ? summary.peak_coolant_temp_c : obs;
+          return (Number.isFinite(c) ? c.toFixed(1) : '108') + '°C';
+        }
+        case 'BIJIH007': {
+          const t = summary.peak_tire_tkph !== undefined ? summary.peak_tire_tkph : obs;
+          return Math.round(Number.isFinite(t) ? t : 1150) + ' TKPH';
+        }
+        case 'BIJIH008': {
+          const se = summary.peak_specific_energy !== undefined ? summary.peak_specific_energy : obs;
+          return (Number.isFinite(se) ? se.toFixed(1) : '15.0') + ' kWh/t';
+        }
+        case 'BIJIH009': {
+          const oil = summary.min_oil_pressure_kpa !== undefined ? summary.min_oil_pressure_kpa : obs;
+          return Math.round(Number.isFinite(oil) ? oil : 180) + ' kPa';
+        }
+        case 'BIJIH010':
+          return Math.round(Number.isFinite(obs) ? obs : 5) + ' dupes';
+        case 'BIJIH011':
+          return 'Frozen ' + Math.round(Number.isFinite(obs) ? obs : 6) + 'x';
+        case 'BIJIH012':
+          return 'Skew ' + Math.round(Number.isFinite(obs) ? obs : 120) + 's';
+        case 'BIJIH013':
+          return 'Belt ' + (Number.isFinite(obs) ? obs.toFixed(1) : '3.5') + '%';
+        case 'BIJIH014':
+          return 'Cu gap ' + (Number.isFinite(obs) ? obs.toFixed(2) : '2.50') + '%';
+        case 'BIJIH015':
+          return 'Cu ' + (Number.isFinite(obs) ? obs.toFixed(1) : '84.0') + '%';
+        case 'BIJIH016':
+          return 'Fuel +' + (Number.isFinite(obs) ? obs.toFixed(1) : '18.0') + '%';
+        case 'BIJIH017': {
+          const mt = summary.peak_matte_temp_c !== undefined ? summary.peak_matte_temp_c : obs;
+          return Math.round(Number.isFinite(mt) ? mt : 1310) + '°C';
+        }
+        case 'BIJIH018':
+          if (mLower.includes('smelter')) {
+            return Number.isFinite(obs) ? ('Smelt ' + obs.toFixed(1) + '%') : 'Smelt <95.5%';
+          }
+          if (mLower.includes('solids')) {
+            return 'Solids ' + (Number.isFinite(obs) ? obs.toFixed(2) : '2.00') + '%';
+          }
+          return 'Au gap ' + (Number.isFinite(obs) ? obs.toFixed(2) : '3.00') + '%';
+        default:
+          break;
+      }
+    }
+
+    const worst = (summary.worst_alert_summary || summary.worst_metric_label || '').toLowerCase();
     if (summary.status !== 'HEALTHY') {
-      if (summary.worst_alert_summary) return summary.worst_alert_summary;
-      if (summary.worst_metric_label) return summary.worst_metric_label;
+      if (worst.includes('coolant') && summary.peak_coolant_temp_c !== undefined) return summary.peak_coolant_temp_c.toFixed(1) + '°C';
+      if (worst.includes('so2') && summary.peak_so2_ppm !== undefined) return summary.peak_so2_ppm.toFixed(0) + ' ppm';
+      if (worst.includes('matte') && summary.peak_matte_temp_c !== undefined) return summary.peak_matte_temp_c.toFixed(0) + '°C';
+      if (worst.includes('oil') && summary.min_oil_pressure_kpa !== undefined) return summary.min_oil_pressure_kpa.toFixed(0) + ' kPa';
+      if (worst.includes('tkph') && summary.peak_tire_tkph !== undefined) return summary.peak_tire_tkph.toFixed(0) + ' TKPH';
+      if (worst.includes('vib') && summary.peak_vibration_mms !== undefined) return summary.peak_vibration_mms.toFixed(2) + ' mm/s';
+      if (worst.includes('energy') && summary.peak_specific_energy !== undefined) return summary.peak_specific_energy.toFixed(1) + ' kWh/t';
+      if (worst.includes('fatigue') || worst.includes('microsleep')) return 'Fatigue';
+      if (worst.includes('stale') || worst.includes('heartbeat') || worst.includes('offline')) return 'Stale';
     }
-    if (summary.peak_matte_temp_c !== undefined) {
-      return 'Healthy · Matte ' + summary.peak_matte_temp_c.toFixed(0) + ' C';
-    }
-    if (summary.latest_so2_ppm !== undefined) {
-      return 'Healthy · SO2 ' + summary.latest_so2_ppm.toFixed(0) + ' ppm';
-    }
-    if (summary.latest_coolant_temp_c !== undefined) {
-      return 'Healthy · Coolant ' + summary.latest_coolant_temp_c.toFixed(1) + ' C';
-    }
-    if (summary.latest_vibration_mms !== undefined) {
-      return 'Healthy · Vib ' + summary.latest_vibration_mms.toFixed(2) + ' mm/s';
-    }
-    return 'Healthy · ' + (summary.frames_seen || 0) + ' ticks';
+    if (summary.peak_matte_temp_c !== undefined) return summary.peak_matte_temp_c.toFixed(0) + '°C';
+    if (summary.latest_so2_ppm !== undefined) return summary.latest_so2_ppm.toFixed(0) + ' ppm';
+    if (summary.latest_coolant_temp_c !== undefined) return summary.latest_coolant_temp_c.toFixed(1) + '°C';
+    if (summary.latest_vibration_mms !== undefined) return summary.latest_vibration_mms.toFixed(1) + ' mm/s';
+    if (summary.peak_specific_energy !== undefined) return summary.peak_specific_energy.toFixed(1) + ' kWh/t';
+    return summary.health_score + '/100';
   }
+
+  function drawBreachRatioBar(ctx, width, height, pct, status, p) {
+    const strokeCol = status === 'CRITICAL' ? p.crit : p.warn;
+    const tintCol = status === 'CRITICAL' ? p.critTint : p.warnTint;
+    const padX = 2;
+    const maxScale = 160;
+    const trackW = Math.max(20, width - padX * 2 - 6);
+    const xOf = (v) => padX + (Math.max(0, Math.min(maxScale, v)) / maxScale) * trackW;
+    const limitX = xOf(100);
+    const barY = Math.round((height - 8) * 0.5);
+    const barH = 8;
+
+    // Qualitative track: safe region + breach region
+    ctx.fillStyle = p.surface;
+    ctx.fillRect(padX, barY, limitX - padX, barH);
+    ctx.fillStyle = tintCol;
+    ctx.fillRect(limitX, barY, padX + trackW - limitX, barH);
+    ctx.strokeStyle = p.hairlineStrong;
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(padX + 0.5, barY + 0.5, trackW - 1, barH - 1);
+
+    // Observed breach fill bar
+    const fillX = xOf(pct);
+    ctx.fillStyle = strokeCol;
+    ctx.fillRect(padX + 1, barY + 2, Math.max(4, fillX - padX - 1), barH - 4);
+
+    // Overflow chevron if exceeding 160%
+    if (pct > maxScale) {
+      const tipX = Math.min(width - 1, padX + trackW + 5);
+      ctx.fillStyle = strokeCol;
+      ctx.beginPath();
+      ctx.moveTo(tipX, barY + barH * 0.5);
+      ctx.lineTo(tipX - 4, barY + 1);
+      ctx.lineTo(tipX - 4, barY + barH - 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Crisp 100% threshold tick mark
+    ctx.strokeStyle = p.ink;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(limitX, barY - 3);
+    ctx.lineTo(limitX, barY + barH + 3);
+    ctx.stroke();
+  }
+
+  function drawAllSparklines() {
+    if (state.tab !== 'overview' || !state.currentRun) return;
+    const seriesMap = state.currentRun.telemetry_series || {};
+    const p = palette();
+
+    for (const entry of state.sparklineEntries) {
+      const { canvas, summary, topAlert } = entry;
+      if (!canvas.isConnected) continue;
+      const { ctx, width, height } = setupHiDPICanvas(canvas);
+      ctx.clearRect(0, 0, width, height);
+
+      const pts = seriesMap[summary.asset.id] || [];
+      const available = METRIC_DEFS.filter((m) => pts.some((pt) => pt[m.key] !== undefined && pt[m.key] !== null));
+
+      let def = null;
+      if (summary.status !== 'HEALTHY' && topAlert) {
+        const alertMetricKey = metricKeyForAlert(topAlert);
+        if (alertMetricKey) {
+          const matchingDef = available.find((m) => m.key === alertMetricKey);
+          const count = matchingDef ? pts.filter((pt) => pt[matchingDef.key] !== undefined && pt[matchingDef.key] !== null).length : 0;
+          if (matchingDef && count >= 2) {
+            def = matchingDef;
+          } else {
+            drawBreachRatioBar(ctx, width, height, alertBreachPct(topAlert), summary.status, p);
+            continue;
+          }
+        } else {
+          // Non-timeseries rule (BIJIH004/010/011/012/013/014/015/016/018): crisp breach ratio meter bar
+          drawBreachRatioBar(ctx, width, height, alertBreachPct(topAlert), summary.status, p);
+          continue;
+        }
+      } else {
+        const key = pickDefaultInspectorMetric(summary, available, topAlert);
+        def = METRIC_DEFS.find((m) => m.key === key) || null;
+      }
+
+      if (!def || pts.length < 2) {
+        ctx.strokeStyle = p.hairlineStrong;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, height * 0.55);
+        ctx.lineTo(width, height * 0.55);
+        ctx.stroke();
+        continue;
+      }
+
+      const vals = [];
+      for (let i = 0; i < pts.length; i++) {
+        const v = pts[i][def.key];
+        if (v !== undefined && v !== null) vals.push({ i, v: Number(v) });
+      }
+      if (vals.length < 2) {
+        if (summary.status !== 'HEALTHY' && topAlert) {
+          drawBreachRatioBar(ctx, width, height, alertBreachPct(topAlert), summary.status, p);
+        }
+        continue;
+      }
+
+      let minV = Math.min(...vals.map((o) => o.v));
+      let maxV = Math.max(...vals.map((o) => o.v));
+      const thrVal = (topAlert && summary.status !== 'HEALTHY' && Number.isFinite(Number(topAlert.threshold_value)) && Number(topAlert.threshold_value) > 0 && metricKeyForAlert(topAlert) === def.key && def.key !== 'vibration_mms' && def.key !== 'fatigue_score')
+        ? Number(topAlert.threshold_value)
+        : def.limit;
+      if (thrVal !== null && thrVal !== undefined && summary.status !== 'HEALTHY') {
+        minV = Math.min(minV, thrVal);
+        maxV = Math.max(maxV, thrVal);
+      }
+      if (def.limitLow !== undefined && summary.status !== 'HEALTHY') {
+        minV = Math.min(minV, def.limitLow);
+      }
+      const span = Math.max(0.5, maxV - minV);
+      minV -= span * 0.14;
+      maxV += span * 0.16;
+
+      const maxIdx = Math.max(1, pts.length - 1);
+      const xOf = (idx) => 2 + (idx / maxIdx) * (width - 4);
+      const yOf = (v) => 3 + (1 - (v - minV) / (maxV - minV)) * (height - 6);
+
+      // Threshold dashed reference when anomalous
+      if (summary.status !== 'HEALTHY' && thrVal !== null && thrVal !== undefined) {
+        const ly = yOf(thrVal);
+        if (ly >= 1 && ly <= height - 1) {
+          ctx.save();
+          ctx.strokeStyle = p.crit;
+          ctx.globalAlpha = 0.6;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(0, ly);
+          ctx.lineTo(width, ly);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      const strokeCol = summary.status === 'CRITICAL'
+        ? p.crit
+        : (summary.status === 'WARNING' || summary.status === 'STALE' ? p.warn : p.muted);
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = summary.status === 'HEALTHY' ? 1.2 : 1.7;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      vals.forEach((pt, idx) => {
+        const px = xOf(pt.i);
+        const py = yOf(pt.v);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // Highlight breach peak point
+      if (summary.status !== 'HEALTHY') {
+        let ex = vals[0];
+        if (def.limitDir === 'low') {
+          for (const pt of vals) if (pt.v < ex.v) ex = pt;
+        } else if (def.limitDir === 'band' && def.limit !== null && def.limitLow !== undefined) {
+          const mid = (def.limit + def.limitLow) / 2;
+          for (const pt of vals) if (Math.abs(pt.v - mid) > Math.abs(ex.v - mid)) ex = pt;
+        } else {
+          for (const pt of vals) if (pt.v > ex.v) ex = pt;
+        }
+        ctx.fillStyle = strokeCol;
+        ctx.beginPath();
+        ctx.arc(xOf(ex.i), yOf(ex.v), 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawFlowConduit() {
+    if (state.tab !== 'overview' || !el.flowConduitCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.flowConduitCanvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    const run = state.currentRun;
+    const assets = run && Array.isArray(run.assets) ? run.assets : [];
+
+    const stageInfo = STAGES.map((st) => {
+      const list = assets.filter((a) => a.asset && a.asset.zone === st.zone);
+      const healthy = list.filter((a) => a.status === 'HEALTHY').length;
+      const alerts = (run && Array.isArray(run.alerts) ? run.alerts : []).filter((a) => a.zone === st.zone);
+      const crit = list.some((a) => a.status === 'CRITICAL') || alerts.some((a) => a.severity === 'CRITICAL');
+      const warn = list.some((a) => a.status === 'WARNING' || a.status === 'STALE') || alerts.length > 0;
+      const tone = crit ? 'crit' : (warn ? 'warn' : 'ok');
+      return {
+        st,
+        total: list.length,
+        healthy,
+        alertCount: alerts.length,
+        tone
+      };
+    });
+
+    const toneColor = (t) => (t === 'crit' ? p.crit : (t === 'warn' ? p.warn : p.ok));
+    const compact = width < 520;
+    const padX = compact ? 3 : 8;
+    const pipeGap = compact
+      ? Math.max(12, Math.min(18, Math.floor((width - padX * 2) * 0.042)))
+      : Math.max(18, Math.min(48, Math.floor((width - padX * 2) * 0.07)));
+    const availNodesW = Math.max(160, width - padX * 2 - pipeGap * 3);
+    const nodeW = Math.min(140, Math.floor(availNodesW / 4));
+    const nodeH = compact ? 48 : 44;
+    const totalW = nodeW * 4 + pipeGap * 3;
+    const startX = Math.max(2, (width - totalW) * 0.5);
+    const nodeY = (height - nodeH) * 0.5;
+    const midY = nodeY + nodeH * 0.5;
+
+    // Connecting P&ID process pipes with directional copper-gold flow
+    for (let i = 0; i < 3; i++) {
+      const x1 = startX + i * (nodeW + pipeGap) + nodeW;
+      const x2 = x1 + pipeGap;
+      const segCrit = stageInfo[i].tone === 'crit' || stageInfo[i + 1].tone === 'crit';
+      const pipeColor = segCrit ? p.crit : (i === 2 ? p.gold : p.copper);
+
+      // Dual-wall schematic pipe
+      ctx.strokeStyle = p.hairlineStrong;
+      ctx.lineWidth = compact ? 4 : 5;
+      ctx.beginPath();
+      ctx.moveTo(x1, midY);
+      ctx.lineTo(x2 - 4, midY);
+      ctx.stroke();
+
+      ctx.strokeStyle = p.recess;
+      ctx.lineWidth = compact ? 2 : 3;
+      ctx.beginPath();
+      ctx.moveTo(x1, midY);
+      ctx.lineTo(x2 - 4, midY);
+      ctx.stroke();
+
+      // Directional flow ticks
+      const count = (prefersReducedMotion() || compact) ? 1 : 2;
+      if (pipeGap >= 14) {
+        for (let k = 0; k < count; k++) {
+          const t = prefersReducedMotion() ? 0.45 : ((state.conduitPhase + k / count + i * 0.22) % 1);
+          const px = x1 + 3 + Math.max(2, pipeGap - 11) * t;
+          ctx.fillStyle = pipeColor;
+          ctx.beginPath();
+          ctx.moveTo(px + 3.5, midY);
+          ctx.lineTo(px - 2, midY - 2.6);
+          ctx.lineTo(px - 2, midY + 2.6);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Static endpoint arrow into station
+      ctx.fillStyle = pipeColor;
+      ctx.beginPath();
+      ctx.moveTo(x2, midY);
+      ctx.lineTo(x2 - 5, midY - 3);
+      ctx.lineTo(x2 - 5, midY + 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Station Instrument Blocks
+    for (let i = 0; i < 4; i++) {
+      const info = stageInfo[i];
+      const nx = startX + i * (nodeW + pipeGap);
+      const col = toneColor(info.tone);
+
+      ctx.fillStyle = p.surface;
+      ctx.strokeStyle = info.tone === 'ok' ? p.hairlineStrong : col;
+      ctx.lineWidth = info.tone === 'ok' ? 1 : 1.5;
+      roundRectPath(ctx, nx, nodeY, nodeW, nodeH, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Top micro-accent rule
+      ctx.fillStyle = info.tone === 'ok' ? p.hairlineStrong : col;
+      ctx.fillRect(nx + 1, nodeY + 1, nodeW - 2, 2.5);
+
+      if (compact || nodeW < 96) {
+        // Two-row compact station layout: fits 100% inside 320px..519px with zero clipping
+        ctx.fillStyle = p.muted;
+        ctx.font = '700 8.5px ui-monospace, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(info.st.code, nx + 5, nodeY + 14);
+
+        if (info.alertCount > 0) {
+          const badgeTxt = info.alertCount + '!';
+          ctx.font = '700 8.5px ui-monospace, monospace';
+          const bw = ctx.measureText(badgeTxt).width + 6;
+          ctx.fillStyle = info.tone === 'crit' ? p.critTint : p.warnTint;
+          roundRectPath(ctx, nx + nodeW - bw - 4, nodeY + 5, bw, 12, 2);
+          ctx.fill();
+          ctx.fillStyle = col;
+          ctx.textAlign = 'center';
+          ctx.fillText(badgeTxt, nx + nodeW - bw * 0.5 - 4, nodeY + 14);
+        }
+
+        ctx.fillStyle = p.ink;
+        ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(nx + 4, nodeY + 17, nodeW - 8, 16);
+        ctx.clip();
+        ctx.fillText(info.st.short, nx + 5, nodeY + 29);
+        ctx.restore();
+
+        const barX = nx + 5;
+        const barY = nodeY + 37;
+        const barW = Math.max(8, nodeW - 10);
+        const ratio = info.total > 0 ? info.healthy / info.total : 1;
+        ctx.fillStyle = p.recess;
+        ctx.fillRect(barX, barY, barW, 4);
+        ctx.fillStyle = info.tone === 'ok' ? p.ok : col;
+        ctx.fillRect(barX, barY, Math.max(3, barW * ratio), 4);
+      } else {
+        // Full desktop station layout
+        ctx.fillStyle = p.muted;
+        ctx.font = '700 9px ui-monospace, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(info.st.code, nx + 7, nodeY + 16);
+
+        ctx.fillStyle = p.ink;
+        ctx.font = '700 11px system-ui, -apple-system, sans-serif';
+        ctx.fillText(info.st.short, nx + 24, nodeY + 16);
+
+        if (info.alertCount > 0) {
+          const badgeTxt = info.alertCount + '!';
+          ctx.font = '700 9.5px ui-monospace, monospace';
+          const bw = ctx.measureText(badgeTxt).width + 8;
+          ctx.fillStyle = info.tone === 'crit' ? p.critTint : p.warnTint;
+          roundRectPath(ctx, nx + nodeW - bw - 6, nodeY + 6, bw, 13, 2);
+          ctx.fill();
+          ctx.fillStyle = col;
+          ctx.textAlign = 'center';
+          ctx.fillText(badgeTxt, nx + nodeW - bw * 0.5 - 6, nodeY + 15.5);
+        }
+
+        const barX = nx + 7;
+        const barY = nodeY + 28;
+        const barW = nodeW - 14;
+        const ratio = info.total > 0 ? info.healthy / info.total : 1;
+        ctx.fillStyle = p.recess;
+        ctx.fillRect(barX, barY, barW, 5);
+        ctx.fillStyle = info.tone === 'ok' ? p.ok : col;
+        ctx.fillRect(barX, barY, Math.max(3, barW * ratio), 5);
+      }
+    }
+  }
+
+  function startConduitLoop() {
+    if (prefersReducedMotion()) {
+      drawFlowConduit();
+      return;
+    }
+    let last = 0;
+    function frame(ts) {
+      if (last) {
+        state.conduitPhase = (state.conduitPhase + (ts - last) * 0.00032) % 1;
+      }
+      last = ts;
+      if (state.tab === 'overview') {
+        drawFlowConduit();
+      }
+      state.conduitRaf = requestAnimationFrame(frame);
+    }
+    state.conduitRaf = requestAnimationFrame(frame);
+  }
+
+  /* ---- BAGAN #4: Interactive Fleet Sensor-vs-Limit Bullet Chart ---- */
+  function buildBulletData(run) {
+    const alerts = Array.isArray(run.alerts) ? run.alerts : [];
+    const rows = [];
+
+    if (alerts.length > 0) {
+      const seen = new Map();
+      for (const a of alerts) {
+        const key = (a.asset_id || 'PLANT') + '::' + a.rule_id;
+        const rid = String(a.rule_id || '').toUpperCase();
+        const obs = Number(a.observed_value);
+        const thr = Number(a.threshold_value);
+        const pct = alertBreachPct(a);
+        let readout = a.rule_id;
+
+        if (rid === 'BIJIH001' && String(a.metric_name || '').toLowerCase() === 'microsleep') {
+          const fs = a.evidence && a.evidence.fatigue_score !== undefined ? Number(a.evidence.fatigue_score) : NaN;
+          readout = (Number.isFinite(fs) && fs > 0)
+            ? (Math.round(fs) + ' / 85 pts')
+            : 'Microsleep';
+        } else if (rid === 'BIJIH004' && (!Number.isFinite(obs) || obs <= 0)) {
+          readout = '0 / 180 s';
+        } else if (Number.isFinite(obs) && Number.isFinite(thr) && thr > 0) {
+          const u = shortUnit(a.unit);
+          readout = fmtMetricNum(obs, u) + ' / ' + joinValUnit(fmtMetricNum(thr, u), u);
+        } else {
+          readout = a.severity;
+        }
+
+        const labelMetric = shortMetricFromAlert(a);
+        const item = {
+          assetId: a.asset_id || '',
+          zone: a.zone || '',
+          label: (a.asset_id || 'PLANT') + ' · ' + labelMetric,
+          readout,
+          pct: Math.max(8, pct),
+          severity: a.severity,
+          rank: severityRank(a.severity),
+          tone: severityTone(a.severity),
+          isBalance: a.category === 'metallurgical_reconciliation'
+        };
+        const prev = seen.get(key);
+        if (!prev || item.rank > prev.rank || (item.rank === prev.rank && item.pct > prev.pct)) {
+          seen.set(key, item);
+        }
+      }
+      const sorted = Array.from(seen.values()).sort((x, y) => {
+        if (y.rank !== x.rank) return y.rank - x.rank;
+        return y.pct - x.pct;
+      });
+      rows.push(...sorted.slice(0, 12));
+      el.bulletModeTag.textContent = rows.length + ' active · % of limit';
+    } else {
+      // Nominal shift: plot top 6 key plant/fleet KPIs safely inside their nominal bands
+      const assets = Array.isArray(run.assets) ? run.assets : [];
+      const maxOf = (field) => {
+        let best = null;
+        for (const a of assets) {
+          if (a[field] !== undefined && a[field] !== null) {
+            if (!best || a[field] > best.val) best = { val: a[field], id: a.asset.id };
+          }
+        }
+        return best;
+      };
+      const cool = maxOf('peak_coolant_temp_c') || maxOf('latest_coolant_temp_c');
+      if (cool) rows.push({ assetId: cool.id, label: cool.id + ' · Coolant', readout: cool.val.toFixed(1) + ' / 108°C', pct: (cool.val / 108) * 100, severity: 'OK', tone: 'ok' });
+      const so2 = maxOf('peak_so2_ppm') || maxOf('latest_so2_ppm');
+      if (so2) rows.push({ assetId: so2.id, label: so2.id + ' · SO2 Off-Gas', readout: so2.val.toFixed(0) + ' / 250 ppm', pct: (so2.val / 250) * 100, severity: 'OK', tone: 'ok' });
+      const vib = maxOf('peak_vibration_mms') || maxOf('latest_vibration_mms');
+      if (vib) rows.push({ assetId: vib.id, label: vib.id + ' · Vib EWMA', readout: vib.val.toFixed(2) + ' / 7.50 mm/s', pct: (vib.val / 7.5) * 100, severity: 'OK', tone: 'ok' });
+      const tkph = maxOf('peak_tire_tkph') || maxOf('latest_tire_tkph');
+      if (tkph) rows.push({ assetId: tkph.id, label: tkph.id + ' · Tire TKPH', readout: tkph.val.toFixed(0) + ' / 1150 TKPH', pct: (tkph.val / 1150) * 100, severity: 'OK', tone: 'ok' });
+      const matte = maxOf('peak_matte_temp_c');
+      if (matte) rows.push({ assetId: matte.id, label: matte.id + ' · Matte Temp', readout: matte.val.toFixed(0) + ' / 1310°C', pct: (matte.val / 1310) * 100, severity: 'OK', tone: 'ok' });
+      const rec = run.reconciliation;
+      if (rec && rec.feed_cu_mg > 0) {
+        const gapPct = (rec.closure_error_bps || 0) / 100;
+        rows.push({ assetId: '', label: 'PLANT · Cu Closure', readout: gapPct.toFixed(2) + ' / 2.50%', pct: (gapPct / 2.5) * 100, severity: 'OK', tone: 'ok', isBalance: true });
+      }
+      el.bulletModeTag.textContent = 'nominal · within limits';
+    }
+
+    state.bulletRows = rows;
+    state.bulletHoverIdx = -1;
+  }
+
+  function shortMetricFromAlert(a) {
+    const rid = String(a.rule_id || '').toUpperCase();
+    const m = String(a.metric_name || a.rule_title || '').toLowerCase();
+    if (rid === 'BIJIH005') {
+      return m.includes('slope') ? 'Vib Slope' : 'Vib EWMA';
+    }
+    switch (rid) {
+      case 'BIJIH001': return 'Fatigue';
+      case 'BIJIH002': return 'Overspeed';
+      case 'BIJIH003': return 'SO2 Off-Gas';
+      case 'BIJIH004': return 'Heartbeat';
+      case 'BIJIH006': return 'Coolant';
+      case 'BIJIH007': return 'Tire TKPH';
+      case 'BIJIH008': return 'SAG Energy';
+      case 'BIJIH009': return 'Oil Press.';
+      case 'BIJIH010': return 'Dup Replay';
+      case 'BIJIH011': return 'PLC Frozen';
+      case 'BIJIH012': return 'Clock Skew';
+      case 'BIJIH013': return 'Belt Var';
+      case 'BIJIH014': return 'Cu Closure';
+      case 'BIJIH015': return 'Cu Recovery';
+      case 'BIJIH016': return 'Fuel Drift';
+      case 'BIJIH017': return 'Matte Temp';
+      case 'BIJIH018': return 'Smelt Bal.';
+      default: break;
+    }
+    if (m.includes('fatigue') || m.includes('microsleep')) return 'Fatigue';
+    if (m.includes('speed')) return 'Overspeed';
+    if (m.includes('so2')) return 'SO2 Off-Gas';
+    if (m.includes('heartbeat') || m.includes('stale')) return 'Heartbeat';
+    if (m.includes('vibration_slope') || m.includes('slope')) return 'Vib Slope';
+    if (m.includes('vib')) return 'Vib EWMA';
+    if (m.includes('coolant')) return 'Coolant';
+    if (m.includes('tkph') || m.includes('tire')) return 'Tire TKPH';
+    if (m.includes('energy')) return 'SAG Energy';
+    if (m.includes('oil')) return 'Oil Press.';
+    if (m.includes('duplicate')) return 'Dup Replay';
+    if (m.includes('frozen')) return 'PLC Frozen';
+    if (m.includes('clock_skew') || m.includes('skew')) return 'Clock Skew';
+    if (m.includes('haulage') || m.includes('belt')) return 'Belt Var';
+    if (m.includes('smelter') || m.includes('solids') || m.includes('au_closure')) return 'Smelt Bal.';
+    if (m.includes('closure')) return 'Cu Closure';
+    if (m.includes('recovery')) return 'Cu Recovery';
+    if (m.includes('fuel')) return 'Fuel Drift';
+    if (m.includes('matte')) return 'Matte Temp';
+    return String(a.rule_title || a.rule_id || 'Alert').slice(0, 14);
+  }
+
+  function drawBulletChart() {
+    if (state.tab !== 'overview' || !el.bulletChartCanvas) return;
+    const canvas = el.bulletChartCanvas;
+    const { ctx, width, height } = setupHiDPICanvas(canvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    const rows = state.bulletRows || [];
+    if (rows.length === 0) {
+      ctx.fillStyle = p.muted;
+      ctx.font = '500 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No telemetry rows loaded.', width / 2, height / 2);
+      return;
+    }
+
+    const padT = 22;
+    const legendH = 26;
+    const padB = legendH + 4;
+    const compact = width < 380;
+    const labelFont = compact ? '600 9.5px ui-monospace, monospace' : '600 10.5px ui-monospace, monospace';
+    const readoutFont = compact ? '600 9.5px ui-monospace, monospace' : '600 10.5px ui-monospace, monospace';
+
+    // Measure actual text columns so left labels, bullet bars, and right readouts NEVER overlap
+    ctx.font = labelFont;
+    let maxLabelPx = 0;
+    for (const r of rows) {
+      const w = ctx.measureText(r.label).width;
+      if (w > maxLabelPx) maxLabelPx = w;
+    }
+    ctx.font = readoutFont;
+    let maxValPx = 0;
+    for (const r of rows) {
+      const w = ctx.measureText(r.readout).width;
+      if (w > maxValPx) maxValPx = w;
+    }
+
+    const minPlotW = compact ? 58 : 88;
+    const desiredValW = Math.max(compact ? 98 : (width >= 430 ? 145 : 132), Math.ceil(maxValPx) + 12);
+    const valW = Math.min(desiredValW, Math.max(92, Math.floor(width * 0.36)));
+    const desiredLabelW = Math.max(compact ? 112 : 144, Math.ceil(maxLabelPx) + 22);
+    const maxLabelAllowed = Math.max(96, width - valW - minPlotW - 18);
+    const labelW = Math.min(desiredLabelW, maxLabelAllowed);
+
+    const barLeft = labelW + 8;
+    const barRight = Math.max(barLeft + 52, width - valW - 8);
+    const trackRight = barRight - 16; // Strict clamp: bar + overflow chevron stay inside [barLeft, barRight - 10]
+    const trackW = Math.max(36, trackRight - barLeft);
+
+    const maxScale = 155; // 100% sits cleanly around 64.5% across track
+    const xOfPct = (pct) => barLeft + (Math.max(0, Math.min(maxScale, pct)) / maxScale) * trackW;
+    const limitX = xOfPct(100);
+
+    const availH = Math.max(120, height - padT - padB);
+    const rowH = Math.min(52, Math.max(28, availH / rows.length));
+
+    // Scale axis header
+    ctx.font = '600 9px ui-monospace, monospace';
+    ctx.fillStyle = p.muted;
+    ctx.textAlign = 'left';
+    ctx.fillText('0%', barLeft, 13);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = p.crit;
+    const limLblX = Math.max(barLeft + 34, Math.min(trackRight - 22, limitX));
+    ctx.fillText('100% LIMIT', limLblX, 13);
+
+    // Draw each bullet row
+    rows.forEach((row, idx) => {
+      const y = padT + idx * rowH;
+      row._y0 = y;
+      row._y1 = y + rowH;
+
+      // Hover highlight
+      if (idx === state.bulletHoverIdx) {
+        ctx.fillStyle = p.recess;
+        ctx.fillRect(0, y, width, rowH);
+      }
+
+      const barH = Math.min(13, Math.max(9, Math.round(rowH * 0.30)));
+      const barY = y + (rowH - barH) * 0.5;
+
+      // Qualitative bands strictly within [barLeft, trackRight]
+      ctx.fillStyle = p.recess;
+      ctx.fillRect(barLeft, barY, xOfPct(85) - barLeft, barH);
+      ctx.fillStyle = p.warnTint;
+      ctx.fillRect(xOfPct(85), barY, limitX - xOfPct(85), barH);
+      ctx.fillStyle = p.critTint;
+      ctx.fillRect(limitX, barY, trackRight - limitX, barH);
+
+      // Actual bar value strictly clamped inside [barLeft, trackRight]
+      const fillCol = row.tone === 'crit' ? p.crit : (row.tone === 'warn' ? p.warn : p.ok);
+      const valX = Math.min(trackRight, xOfPct(row.pct));
+      ctx.fillStyle = fillCol;
+      ctx.fillRect(barLeft, barY + 2, Math.max(3, valX - barLeft), barH - 4);
+
+      // Overflow chevron tip strictly clamped inside [trackRight + 1, barRight - 10]
+      if (row.pct > maxScale) {
+        const chevBase = trackRight + 1;
+        const chevTip = barRight - 10;
+        ctx.fillStyle = fillCol;
+        ctx.beginPath();
+        ctx.moveTo(chevTip, barY + barH * 0.5);
+        ctx.lineTo(chevBase, barY + 1);
+        ctx.lineTo(chevBase, barY + barH - 1);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Left label with geometric severity shape
+      const cyText = y + rowH * 0.5 + 3.5;
+      ctx.fillStyle = row.tone === 'ok' ? p.muted : fillCol;
+      ctx.font = '700 9px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(severityShape(row.severity), 4, cyText);
+
+      ctx.fillStyle = p.ink;
+      ctx.font = labelFont;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(16, y, Math.max(10, labelW - 16), rowH);
+      ctx.clip();
+      ctx.fillText(row.label, 17, cyText);
+      ctx.restore();
+
+      // Right-aligned numeric readout clipped strictly to right column [barRight + 4, width - 4]
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(barRight + 4, y, Math.max(10, width - barRight - 6), rowH);
+      ctx.clip();
+      ctx.fillStyle = row.pct >= 100 ? fillCol : p.ink2;
+      ctx.font = readoutFont;
+      ctx.textAlign = 'right';
+      ctx.fillText(row.readout, width - 4, cyText);
+      ctx.restore();
+
+      // Hairline separator
+      if (idx < rows.length - 1) {
+        ctx.strokeStyle = p.hairline;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(0, y + rowH);
+        ctx.lineTo(width, y + rowH);
+        ctx.stroke();
+      }
+    });
+
+    // Vertical 100% Limit Reference Line across full plot
+    const rowsBottom = padT + rows.length * rowH;
+    ctx.save();
+    ctx.strokeStyle = p.crit;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(limitX, padT - 3);
+    ctx.lineTo(limitX, rowsBottom);
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp bottom summary legend bar pinned at bottom of canvas
+    const legTop = height - legendH;
+    ctx.strokeStyle = p.hairline;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, legTop);
+    ctx.lineTo(width, legTop);
+    ctx.stroke();
+
+    const legendItems = [
+      { label: 'Nominal < 85%', fill: p.recess, stroke: p.hairlineStrong },
+      { label: 'Warning 85–100%', fill: p.warnTint, stroke: p.warn },
+      { label: 'Breach > 100%', fill: p.critTint, stroke: p.crit }
+    ];
+    ctx.font = compact ? '600 8.5px ui-monospace, monospace' : '600 9.5px ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    const gapLeg = compact ? 8 : 14;
+    let totalLegW = 0;
+    for (const li of legendItems) {
+      totalLegW += 11 + ctx.measureText(li.label).width;
+    }
+    totalLegW += gapLeg * (legendItems.length - 1);
+    let lx = Math.max(4, (width - totalLegW) * 0.5);
+    const ly = legTop + Math.round(legendH * 0.5) + 3.5;
+
+    for (const li of legendItems) {
+      ctx.fillStyle = li.fill;
+      ctx.strokeStyle = li.stroke;
+      ctx.lineWidth = 1;
+      ctx.fillRect(lx, ly - 7.5, 7, 7);
+      ctx.strokeRect(lx + 0.5, ly - 7, 6, 6);
+      ctx.fillStyle = p.muted;
+      ctx.fillText(li.label, lx + 11, ly);
+      lx += 11 + ctx.measureText(li.label).width + gapLeg;
+    }
+  }
+
+  function setupBulletChartInteraction() {
+    const canvas = el.bulletChartCanvas;
+    canvas.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const py = e.clientY - rect.top;
+      const idx = state.bulletRows.findIndex((r) => py >= r._y0 && py <= r._y1);
+      if (idx !== state.bulletHoverIdx) {
+        state.bulletHoverIdx = idx;
+        canvas.classList.toggle('is-hovering', idx >= 0);
+        drawBulletChart();
+      }
+    });
+    canvas.addEventListener('pointerleave', () => {
+      state.bulletHoverIdx = -1;
+      canvas.classList.remove('is-hovering');
+      drawBulletChart();
+    });
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const py = e.clientY - rect.top;
+      const row = state.bulletRows.find((r) => py >= r._y0 && py <= r._y1);
+      if (!row) return;
+      if (row.assetId && state.currentRun && findAssetSummary(state.currentRun, row.assetId)) {
+        openInspector(row.assetId, canvas);
+      } else if (row.isBalance) {
+        switchTab('balance');
+      }
+    });
+  }
+
+  /* ==================== WORKSPACE 1: COMPACT DECISION LEDGER ==================== */
 
   function renderDecisionQueue(run) {
     const persona = currentPersona();
-    el.activePersonaLabel.textContent = 'Acting as ' + persona.name + ' (' + persona.roleLabel + ')';
-    el.inspectorPersonaChip.textContent = persona.name + ' · ' + persona.roleLabel;
+    el.activePersonaLabel.textContent = persona.shortLabel;
+    el.inspectorPersonaChip.textContent = persona.shortLabel;
 
     const isMatrix = state.decisionView === 'matrix';
     el.actionCardsGrid.classList.toggle('hidden', isMatrix);
@@ -1011,7 +2249,7 @@
 
     const q = state.searchQuery.trim().toLowerCase();
     const zf = state.zoneFilter;
-    const cards = [];
+    const rows = [];
 
     if (state.decisionView === 'tickets') {
       for (const wo of orders) {
@@ -1020,7 +2258,7 @@
         if (zf !== 'all' && zone && zone !== zf) continue;
         const hay = (wo.id + ' ' + wo.asset_id + ' ' + wo.rule_id + ' ' + wo.summary + ' ' + wo.status).toLowerCase();
         if (q && !hay.includes(q)) continue;
-        cards.push(buildWorkOrderOnlyCard(run, wo, assetSummary));
+        rows.push(buildLedgerRow(run, null, wo, assetSummary));
       }
     } else {
       for (const a of alerts) {
@@ -1031,21 +2269,21 @@
         if (zf !== 'all' && a.zone !== zf) continue;
         const hay = (a.rule_id + ' ' + a.rule_title + ' ' + a.asset_id + ' ' + a.message + ' ' + a.zone).toLowerCase();
         if (q && !hay.includes(q)) continue;
-        cards.push(buildAlertActionCard(run, a, wo));
+        rows.push(buildLedgerRow(run, a, wo, findAssetSummary(run, a.asset_id)));
       }
     }
 
-    if (cards.length === 0) {
+    if (rows.length === 0) {
       el.actionCardsGrid.appendChild(h('div', {
         className: 'empty-state',
         text: state.decisionView === 'action'
-          ? 'No urgent emergencies or open approvals match your current filter. Operations look calm.'
-          : 'No items match the current stage or search filter.'
+          ? 'No urgent alerts or pending tickets.'
+          : 'No matching records.'
       }));
       return;
     }
-    for (const c of cards) {
-      el.actionCardsGrid.appendChild(c);
+    for (const r of rows) {
+      el.actionCardsGrid.appendChild(r);
     }
   }
 
@@ -1054,88 +2292,220 @@
     return run.assets.find((a) => a.asset && a.asset.id === assetId) || null;
   }
 
-  function buildAlertActionCard(run, alert, wo) {
-    const tone = severityTone(alert.severity);
-    const assetSummary = findAssetSummary(run, alert.asset_id);
-    const assetName = assetSummary ? assetSummary.asset.name : alert.asset_id;
-    const metricCompare = alert.metric_name
-      ? ('Observed ' + Number(alert.observed_value).toFixed(2) + ' ' + (alert.unit || '') +
-        ' vs safe limit ' + Number(alert.threshold_value).toFixed(2) + ' ' + (alert.unit || ''))
-      : '';
-
-    const card = h('article', { className: 'action-card', dataset: { tone } }, [
-      h('div', { className: 'action-card-top' }, [
-        h('div', null, [
-          h('span', { className: 'status-pill', dataset: { tone }, text: alert.severity + ' · ' + alert.rule_id }),
-          h('h3', { className: 'action-card-title', text: alert.rule_title }),
-          h('div', { className: 'action-card-where', text: assetName + ' (' + alert.asset_id + ') · ' + zoneLabel(alert.zone) })
-        ]),
-        assetSummary ? h('button', {
-          type: 'button',
-          className: 'btn btn-subtle btn-sm',
-          text: 'Inspect Curve',
-          onClick: (e) => openInspector(alert.asset_id, e.currentTarget)
-        }) : null
-      ]),
-      h('p', { className: 'action-card-msg', text: alert.message }),
-      metricCompare ? h('div', { className: 'wo-meta-line', text: metricCompare }) : null,
-      alert.recommended_action ? h('p', { className: 'action-card-next', text: 'Next step: ' + alert.recommended_action }) : null,
-      wo ? buildWorkOrderControls(run.run_id, wo, false) : null
-    ]);
-    return card;
+  function conciseSymptomLine(alert, wo) {
+    if (alert) {
+      const rid = String(alert.rule_id || '').toUpperCase();
+      if (rid === 'BIJIH001' && String(alert.metric_name || '').toLowerCase() === 'microsleep') {
+        const fs = alert.evidence && alert.evidence.fatigue_score !== undefined ? Number(alert.evidence.fatigue_score) : NaN;
+        return Number.isFinite(fs) && fs > 0
+          ? ('Fatigue ' + Math.round(fs) + ' pts (microsleep)')
+          : 'Fatigue microsleep detected';
+      }
+      if (alert.metric_name && Number.isFinite(Number(alert.threshold_value)) && Number(alert.threshold_value) > 0) {
+        const obs = Number(alert.observed_value);
+        const thr = Number(alert.threshold_value);
+        const u = shortUnit(alert.unit);
+        const op = alertIsLowLimit(alert) ? '<' : '\u2265';
+        return shortMetricFromAlert(alert) + ' ' + joinValUnit(fmtMetricNum(obs, u), u) + ' ' + op + ' ' + joinValUnit(fmtMetricNum(thr, u), u);
+      }
+      return alert.rule_title;
+    }
+    return wo ? wo.summary : '';
   }
 
-  function buildWorkOrderOnlyCard(run, wo, assetSummary) {
-    const tone = wo.priority === 1 ? 'crit' : (wo.priority === 2 ? 'warn' : 'info');
-    return h('article', { className: 'action-card', dataset: { tone } }, [
-      h('div', { className: 'action-card-top' }, [
-        h('div', null, [
-          h('span', { className: 'status-pill', dataset: { tone }, text: 'P' + wo.priority + ' · ' + wo.notification_type + ' · ' + wo.rule_id }),
-          h('h3', { className: 'action-card-title', text: wo.summary }),
-          h('div', { className: 'action-card-where', text: wo.asset_id + ' · ' + wo.functional_location + ' · ' + wo.damage_code })
-        ]),
-        assetSummary ? h('button', {
+  function buildLedgerRow(run, alert, wo, assetSummary) {
+    const sev = alert ? alert.severity : (wo && wo.priority === 1 ? 'CRITICAL' : (wo && wo.priority === 2 ? 'HIGH' : 'MEDIUM'));
+    const tone = severityTone(sev);
+    const badgeLabel = wo
+      ? (severityShape('P' + wo.priority) + ' P' + wo.priority)
+      : (severityShape(sev) + ' ' + sev.slice(0, 4));
+    const assetId = alert ? alert.asset_id : wo.asset_id;
+    const ruleId = alert ? alert.rule_id : wo.rule_id;
+    const symptom = conciseSymptomLine(alert, wo);
+
+    const persona = currentPersona();
+    const busy = wo ? state.busyWOs.has(wo.id) : false;
+    const sameApproverP1 = Boolean(wo && wo.priority === 1 && wo.approved_by && wo.approved_by.toLowerCase() === persona.actor.toLowerCase());
+
+    const stateCluster = h('div', { className: 'ledger-state' });
+    if (wo) {
+      stateCluster.appendChild(h('span', {
+        className: 'status-tag',
+        dataset: { tone: woStatusTone(wo.status) },
+        text: woStatusCompact(wo)
+      }));
+      if (sameApproverP1 && (wo.status === 'APPROVED' || wo.status === 'DISPATCHED' || wo.status === 'FAILED_DLQ')) {
+        stateCluster.appendChild(h('span', {
+          className: 'status-tag',
+          dataset: { tone: 'warn' },
+          title: 'P1 Separation of Duties: switch role in topbar to Dispatch or Close.',
+          text: 'SoD'
+        }));
+      }
+    }
+
+    const actions = h('div', { className: 'ledger-actions' });
+    if (assetSummary) {
+      actions.appendChild(h('button', {
+        type: 'button',
+        className: 'btn btn-ghost btn-xs',
+        text: 'Inspect',
+        onClick: (e) => openInspector(assetId, e.currentTarget)
+      }));
+    }
+
+    if (wo) {
+      if (wo.status === 'DRAFT') {
+        actions.appendChild(h('button', {
           type: 'button',
-          className: 'btn btn-subtle btn-sm',
-          text: 'Inspect Unit',
-          onClick: (e) => openInspector(wo.asset_id, e.currentTarget)
-        }) : null
-      ]),
-      wo.recommended_action ? h('p', { className: 'action-card-next', text: wo.recommended_action }) : null,
-      buildWorkOrderControls(run.run_id, wo, false)
-    ]);
+          className: 'btn btn-ok-soft btn-xs',
+          disabled: busy,
+          text: busy ? '...' : 'Approve',
+          onClick: () => submitWorkOrderAction(run.run_id, wo, 'approve', false)
+        }));
+        actions.appendChild(h('button', {
+          type: 'button',
+          className: 'btn btn-danger-soft btn-xs',
+          disabled: busy,
+          text: 'Reject',
+          onClick: () => toggleInlineNote(wo.id, 'reject')
+        }));
+      } else if (wo.status === 'APPROVED') {
+        actions.appendChild(h('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-xs',
+          disabled: busy || sameApproverP1,
+          title: sameApproverP1 ? 'P1 SoD: switch operator role in topbar' : 'Dispatch to Mock SAP OData',
+          text: busy ? '...' : 'Dispatch',
+          onClick: () => submitWorkOrderAction(run.run_id, wo, 'dispatch', true)
+        }));
+      } else if (wo.status === 'FAILED_DLQ') {
+        actions.appendChild(h('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-xs',
+          disabled: busy || sameApproverP1,
+          title: sameApproverP1 ? 'P1 SoD: switch operator role in topbar' : 'Replay DLQ to SAP',
+          text: busy ? '...' : 'Replay DLQ',
+          onClick: () => submitWorkOrderAction(run.run_id, wo, 'replay_dlq', true)
+        }));
+      } else if (wo.status === 'DISPATCHED') {
+        actions.appendChild(h('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-xs',
+          disabled: busy || sameApproverP1,
+          title: sameApproverP1 ? 'P1 SoD: switch operator role in topbar' : 'Close completed ticket',
+          text: 'Close',
+          onClick: () => toggleInlineNote(wo.id, 'close')
+        }));
+      }
+    }
+
+    const rowChildren = [
+      h('div', { className: 'ledger-row-main' }, [
+        h('div', { className: 'ledger-lead' }, [
+          h('span', { className: 'status-tag', dataset: { tone }, text: badgeLabel }),
+          h('span', { className: 'ledger-asset', text: assetId || 'PLANT' }),
+          h('span', { className: 'ledger-rule', text: ruleId }),
+          h('span', { className: 'ledger-summary', text: symptom, title: alert ? alert.message : wo.summary })
+        ]),
+        stateCluster,
+        actions
+      ])
+    ];
+
+    if (wo && wo.status === 'FAILED_DLQ' && wo.last_delivery_error) {
+      rowChildren.push(h('div', { className: 'ledger-substrip', dataset: { tone: 'crit' } }, [
+        h('span', { text: 'SAP Error: ' + wo.last_delivery_error })
+      ]));
+    } else if (sameApproverP1 && (wo.status === 'APPROVED' || wo.status === 'DISPATCHED' || wo.status === 'FAILED_DLQ')) {
+      rowChildren.push(h('div', { className: 'ledger-substrip', dataset: { tone: 'warn' } }, [
+        h('span', { text: 'P1 SoD: Approved by ' + wo.approved_by + ' — switch Role in topbar to Dispatch/Close.' })
+      ]));
+    }
+
+    if (wo && state.expandedNoteWO && state.expandedNoteWO.woId === wo.id) {
+      const pendingAct = state.expandedNoteWO.action;
+      const inputEl = h('input', {
+        type: 'text',
+        className: 'ctrl-input inline-note-input',
+        placeholder: 'Required note to ' + pendingAct + ' ' + wo.id + '...',
+        value: state.woNotes.get(wo.id) || '',
+        onInput: (e) => state.woNotes.set(wo.id, e.target.value),
+        onKeydown: (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submitWorkOrderAction(run.run_id, wo, pendingAct, false);
+          } else if (e.key === 'Escape') {
+            state.expandedNoteWO = null;
+            renderDecisionQueue(run);
+          }
+        }
+      });
+      rowChildren.push(h('div', { className: 'inline-note-bar' }, [
+        inputEl,
+        h('button', {
+          type: 'button',
+          className: pendingAct === 'reject' ? 'btn btn-danger-soft btn-xs' : 'btn btn-primary btn-xs',
+          text: pendingAct === 'reject' ? 'Confirm Reject' : 'Confirm Close',
+          onClick: () => submitWorkOrderAction(run.run_id, wo, pendingAct, false)
+        }),
+        h('button', {
+          type: 'button',
+          className: 'btn btn-ghost btn-xs',
+          text: 'Cancel',
+          onClick: () => {
+            state.expandedNoteWO = null;
+            renderDecisionQueue(run);
+          }
+        })
+      ]));
+      window.requestAnimationFrame(() => {
+        if (inputEl.isConnected) inputEl.focus();
+      });
+    }
+
+    return h('div', { className: 'ledger-row', dataset: { tone } }, rowChildren);
   }
 
-  function buildWorkOrderControls(runId, wo, includeODataPreview) {
+  function toggleInlineNote(woId, action) {
+    if (state.expandedNoteWO && state.expandedNoteWO.woId === woId && state.expandedNoteWO.action === action) {
+      state.expandedNoteWO = null;
+    } else {
+      state.expandedNoteWO = { woId, action };
+    }
+    if (state.currentRun) renderDecisionQueue(state.currentRun);
+  }
+
+  function buildInspectorWorkOrderControls(runId, wo) {
     const persona = currentPersona();
     const busy = state.busyWOs.has(wo.id);
     const sameApproverP1 = wo.priority === 1 && wo.approved_by && wo.approved_by.toLowerCase() === persona.actor.toLowerCase();
 
-    const box = h('div', { className: 'wo-inline-box' });
-    box.appendChild(h('div', { className: 'wo-status-row' }, [
-      h('span', { className: 'status-pill', dataset: { tone: woStatusTone(wo.status) }, text: woStatusHuman(wo) }),
-      h('span', { className: 'wo-meta-line', text: wo.id + ' · P' + wo.priority + (wo.delivery_attempts ? (' · ' + wo.delivery_attempts + ' SAP attempt(s)') : '') })
+    const box = h('div', { className: 'sheet-item', dataset: { tone: woStatusTone(wo.status) } });
+    box.appendChild(h('div', { className: 'sheet-item-head' }, [
+      h('span', { className: 'status-tag', dataset: { tone: woStatusTone(wo.status) }, text: woStatusCompact(wo) }),
+      h('span', { className: 'mono-meta', text: wo.id + ' · P' + wo.priority + ' · ' + wo.damage_code })
     ]));
+    box.appendChild(h('strong', { text: wo.summary }));
 
     if (wo.approved_by) {
-      box.appendChild(h('div', {
-        className: 'wo-meta-line',
-        text: 'Approved by ' + wo.approved_by + (wo.approver_role ? ' (' + wo.approver_role + ')' : '') +
-          (wo.dispatched_by ? ' · Dispatched by ' + wo.dispatched_by : '')
+      box.appendChild(h('span', {
+        className: 'mono-meta',
+        text: 'Approved: ' + wo.approved_by + (wo.dispatched_by ? (' · Dispatched: ' + wo.dispatched_by) : '')
       }));
     }
-
     if (sameApproverP1 && (wo.status === 'APPROVED' || wo.status === 'DISPATCHED' || wo.status === 'FAILED_DLQ')) {
-      box.appendChild(h('div', {
-        className: 'wo-sod-hint',
-        text: 'P1 Separation of Duties: Approved by ' + wo.approved_by + '. Switch Operator Role in top bar (e.g. Budi · Maint. Planner) to Dispatch or Close.'
+      box.appendChild(h('span', {
+        className: 'inline-banner',
+        dataset: { tone: 'warn' },
+        text: 'P1 SoD: switch Operator Role in topbar to Dispatch or Close.'
       }));
     }
-
     if (wo.last_delivery_error && wo.status === 'FAILED_DLQ') {
-      box.appendChild(h('div', {
-        className: 'wo-error-line',
-        text: 'Last SAP error: ' + wo.last_delivery_error
+      box.appendChild(h('span', {
+        className: 'inline-banner',
+        dataset: { tone: 'crit' },
+        text: 'SAP error: ' + wo.last_delivery_error
       }));
     }
 
@@ -1143,78 +2513,44 @@
     if (canAct) {
       const noteInput = h('input', {
         type: 'text',
-        className: 'glass-input wo-note-input',
-        placeholder: (wo.status === 'DISPATCHED' || wo.status === 'DRAFT') ? 'Decision note (required to Close or Reject)' : 'Optional SAP dispatch note',
+        className: 'ctrl-input',
+        placeholder: (wo.status === 'DISPATCHED' || wo.status === 'DRAFT') ? 'Note (required for Reject / Close)' : 'Optional note',
         value: state.woNotes.get(wo.id) || '',
         onInput: (e) => state.woNotes.set(wo.id, e.target.value)
       });
-
-      const controls = h('div', { className: 'wo-controls-row' }, [noteInput]);
-
+      const btns = h('div', { className: 'control-pair' });
       if (wo.status === 'DRAFT') {
-        controls.appendChild(h('button', {
-          type: 'button',
-          className: 'btn btn-ok-soft btn-sm',
-          disabled: busy,
-          text: busy ? 'Saving...' : 'Approve',
-          onClick: () => submitWorkOrderAction(runId, wo, 'approve', false)
-        }));
-        controls.appendChild(h('button', {
-          type: 'button',
-          className: 'btn btn-danger-soft btn-sm',
-          disabled: busy,
-          text: 'Reject',
-          onClick: () => submitWorkOrderAction(runId, wo, 'reject', false)
-        }));
+        btns.appendChild(h('button', { type: 'button', className: 'btn btn-ok-soft btn-xs', disabled: busy, text: busy ? '...' : 'Approve', onClick: () => submitWorkOrderAction(runId, wo, 'approve', false) }));
+        btns.appendChild(h('button', { type: 'button', className: 'btn btn-danger-soft btn-xs', disabled: busy, text: 'Reject', onClick: () => submitWorkOrderAction(runId, wo, 'reject', false) }));
       } else if (wo.status === 'APPROVED') {
-        controls.appendChild(h('button', {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          disabled: busy || sameApproverP1,
-          text: busy ? 'Sending...' : 'Dispatch to SAP',
-          onClick: () => submitWorkOrderAction(runId, wo, 'dispatch', true)
-        }));
+        btns.appendChild(h('button', { type: 'button', className: 'btn btn-primary btn-xs', disabled: busy || sameApproverP1, text: busy ? '...' : 'Dispatch to SAP', onClick: () => submitWorkOrderAction(runId, wo, 'dispatch', true) }));
       } else if (wo.status === 'FAILED_DLQ') {
-        controls.appendChild(h('button', {
-          type: 'button',
-          className: 'btn btn-primary btn-sm',
-          disabled: busy || sameApproverP1,
-          text: busy ? 'Replaying...' : 'Replay DLQ to SAP',
-          onClick: () => submitWorkOrderAction(runId, wo, 'replay_dlq', true)
-        }));
+        btns.appendChild(h('button', { type: 'button', className: 'btn btn-primary btn-xs', disabled: busy || sameApproverP1, text: busy ? '...' : 'Replay DLQ', onClick: () => submitWorkOrderAction(runId, wo, 'replay_dlq', true) }));
       } else if (wo.status === 'DISPATCHED') {
-        controls.appendChild(h('button', {
-          type: 'button',
-          className: 'btn btn-secondary btn-sm',
-          disabled: busy || sameApproverP1,
-          text: busy ? 'Closing...' : 'Close Ticket',
-          onClick: () => submitWorkOrderAction(runId, wo, 'close', false)
-        }));
+        btns.appendChild(h('button', { type: 'button', className: 'btn btn-secondary btn-xs', disabled: busy || sameApproverP1, text: busy ? '...' : 'Close Ticket', onClick: () => submitWorkOrderAction(runId, wo, 'close', false) }));
       }
-      box.appendChild(controls);
+      box.appendChild(noteInput);
+      box.appendChild(btns);
     }
 
-    if (includeODataPreview) {
-      const odataObj = {
-        d: {
-          NotificationID: wo.id,
-          ExternalERPOrderID: wo.external_erp_order_id || '(pending SAP response)',
-          IdempotencyKey: wo.idempotency_key,
-          NotificationType: wo.notification_type,
-          Priority: wo.priority,
-          Status: wo.status,
-          EquipmentID: wo.asset_id,
-          FunctionalLocation: wo.functional_location,
-          DamageCode: wo.damage_code,
-          ShortText: wo.summary
-        }
-      };
-      box.appendChild(h('details', { className: 'odata-preview' }, [
-        h('summary', { text: 'Preview SAP PM OData Payload' }),
-        h('pre', { className: 'odata-pre', text: JSON.stringify(odataObj, null, 2) })
-      ]));
-    }
-
+    const odataObj = {
+      d: {
+        NotificationID: wo.id,
+        ExternalERPOrderID: wo.external_erp_order_id || '(pending)',
+        IdempotencyKey: wo.idempotency_key,
+        NotificationType: wo.notification_type,
+        Priority: wo.priority,
+        Status: wo.status,
+        EquipmentID: wo.asset_id,
+        FunctionalLocation: wo.functional_location,
+        DamageCode: wo.damage_code,
+        ShortText: wo.summary
+      }
+    };
+    box.appendChild(h('details', { className: 'odata-preview' }, [
+      h('summary', { text: 'SAP PM OData JSON' }),
+      h('pre', { className: 'odata-pre', text: JSON.stringify(odataObj, null, 2) })
+    ]));
     return box;
   }
 
@@ -1223,7 +2559,7 @@
     const persona = currentPersona();
     const note = (state.woNotes.get(wo.id) || '').trim();
     if ((action === 'reject' || action === 'close') && !note) {
-      toast('Please enter a short decision note before ' + action + 'ing ' + wo.id + '.', 'warn');
+      toast('Enter a brief note before ' + action + 'ing ' + wo.id + '.', 'warn');
       return;
     }
 
@@ -1246,19 +2582,18 @@
         body: JSON.stringify(body)
       });
       state.woNotes.delete(wo.id);
+      if (state.expandedNoteWO && state.expandedNoteWO.woId === wo.id) {
+        state.expandedNoteWO = null;
+      }
 
       if (updated.status === 'DELIVERING') {
-        toast('Delivering ' + wo.id + ' to Mock SAP S/4HANA OData...', 'info');
+        toast('Delivering ' + wo.id + ' to SAP OData...', 'info');
         if (state.currentRun && state.currentRun.run_id === runId && Array.isArray(state.currentRun.work_orders)) {
           const idx = state.currentRun.work_orders.findIndex((item) => item.id === updated.id);
-          if (idx >= 0) {
-            state.currentRun.work_orders[idx] = updated;
-          }
+          if (idx >= 0) state.currentRun.work_orders[idx] = updated;
           renderDecisionQueue(state.currentRun);
           updateNavBadges(state.currentRun);
-          if (state.inspectorOpen && state.inspectorAssetId) {
-            renderInspectorContent(state.inspectorAssetId);
-          }
+          if (state.inspectorOpen && state.inspectorAssetId) renderInspectorContent(state.inspectorAssetId);
         }
       } else {
         if (updated.status === 'DISPATCHED') {
@@ -1266,7 +2601,7 @@
         } else if (updated.status === 'FAILED_DLQ') {
           toast(wo.id + ' moved to DLQ after SAP retries exhausted.', 'crit');
         } else {
-          toast(wo.id + ' updated to ' + updated.status + '.', 'ok');
+          toast(wo.id + ' -> ' + updated.status, 'ok');
         }
         await loadRun(runId);
       }
@@ -1286,126 +2621,39 @@
     const assets = (run.assets || []).filter((s) => {
       if (zf !== 'all' && s.asset.zone !== zf) return false;
       if (!q) return true;
-      return (s.asset.id + ' ' + s.asset.name + ' ' + s.asset.zone + ' ' + (s.worst_alert_summary || '') + ' ' + (s.worst_metric_label || '')).toLowerCase().includes(q);
+      return (s.asset.id + ' ' + s.asset.name + ' ' + s.asset.zone + ' ' + (s.worst_alert_summary || '')).toLowerCase().includes(q);
     });
 
     for (const s of assets) {
-      const latestParts = [];
-      if (s.latest_coolant_temp_c !== undefined) latestParts.push('Coolant ' + s.latest_coolant_temp_c.toFixed(1) + ' C');
-      if (s.latest_vibration_mms !== undefined) latestParts.push('Vib ' + s.latest_vibration_mms.toFixed(2) + ' mm/s');
-      if (s.latest_so2_ppm !== undefined) latestParts.push('SO2 ' + s.latest_so2_ppm.toFixed(0) + ' ppm');
-      if (s.latest_tire_tkph !== undefined) latestParts.push('TKPH ' + s.latest_tire_tkph.toFixed(0));
-
+      const tone = severityTone(s.status);
+      const scoreTone = s.health_score < 50 ? 'crit' : (s.health_score < 85 ? 'warn' : 'ok');
+      const topAlert = highestAlertForAsset(run, s.asset.id);
+      const pts = (run.telemetry_series && run.telemetry_series[s.asset.id]) || [];
       const tr = h('tr', {
         className: 'clickable-row',
         onClick: (e) => openInspector(s.asset.id, e.currentTarget)
       }, [
         h('td', null, [
-          h('strong', { text: s.asset.id }),
-          h('div', { className: 'wo-meta-line', text: s.asset.name })
+          h('strong', { className: 'mono-code', text: s.asset.id }),
+          ' · ' + s.asset.name
         ]),
         h('td', { text: zoneLabel(s.asset.zone) }),
-        h('td', null, [h('span', { className: 'status-pill', dataset: { tone: severityTone(s.status) }, text: s.status })]),
-        h('td', { text: s.health_score + '/100' }),
+        h('td', null, [h('span', { className: 'status-tag', dataset: { tone }, text: severityShape(s.status) + ' ' + s.status })]),
+        h('td', null, [
+          h('div', { className: 'score-cell-wrap' }, [
+            h('progress', { className: 'unit-score-bar', max: '100', value: String(s.health_score), dataset: { tone: scoreTone } }),
+            h('span', { className: 'mono-code', text: String(s.health_score) })
+          ])
+        ]),
         h('td', { text: s.worst_alert_summary || s.worst_metric_label || 'Nominal' }),
-        h('td', { text: latestParts.join(' · ') || (s.frames_seen + ' ticks') }),
-        h('td', { text: String(s.alert_count || 0) })
+        h('td', { className: 'mono-code', text: buildCompactUnitReading(s, topAlert, pts) }),
+        h('td', { className: 'mono-code', text: String(s.alert_count || 0) })
       ]);
       el.unitsMatrixBody.appendChild(tr);
     }
   }
 
-  /* ==================== FLOW CONDUIT CANVAS ==================== */
-
-  function drawFlowConduit() {
-    if (state.tab !== 'overview') return;
-    const canvas = el.flowConduitCanvas;
-    if (!canvas) return;
-    const { ctx, width, height } = setupHiDPICanvas(canvas);
-    ctx.clearRect(0, 0, width, height);
-
-    const run = state.currentRun;
-    const assets = run && Array.isArray(run.assets) ? run.assets : [];
-    const tones = STAGES.map((st) => {
-      const list = assets.filter((a) => a.asset && a.asset.zone === st.zone);
-      if (list.some((a) => a.status === 'CRITICAL')) return 'crit';
-      if (list.some((a) => a.status === 'WARNING' || a.status === 'STALE')) return 'warn';
-      return 'ok';
-    });
-
-    const colorMap = {
-      ok: readCssVar('--ok', '#30c47a'),
-      warn: readCssVar('--warn', '#f0a43b'),
-      crit: readCssVar('--crit', '#ff5b57')
-    };
-    const copper = readCssVar('--copper', '#e58a47');
-    const track = readCssVar('--hairline-strong', 'rgba(255,255,255,0.16)');
-    const textCol = readCssVar('--text-muted', '#94a5ba');
-
-    const padX = Math.max(36, width * 0.125);
-    const stepX = (width - padX * 2) / 3;
-    const cy = height * 0.44;
-    const xs = [0, 1, 2, 3].map((i) => padX + i * stepX);
-
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 3; i++) {
-      ctx.strokeStyle = track;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(xs[i] + 10, cy);
-      ctx.lineTo(xs[i + 1] - 10, cy);
-      ctx.stroke();
-
-      const segTone = tones[i] === 'crit' || tones[i + 1] === 'crit'
-        ? 'crit'
-        : (tones[i] === 'warn' || tones[i + 1] === 'warn' ? 'warn' : 'ok');
-      const segColor = segTone === 'ok' ? copper : colorMap[segTone];
-
-      const particles = prefersReducedMotion() ? 1 : 3;
-      for (let p = 0; p < particles; p++) {
-        const t = ((state.conduitPhase + p / particles + i * 0.17) % 1);
-        const px = xs[i] + 14 + (xs[i + 1] - xs[i] - 28) * t;
-        ctx.fillStyle = segColor;
-        ctx.beginPath();
-        ctx.arc(px, cy, 3.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    for (let i = 0; i < 4; i++) {
-      const col = colorMap[tones[i]];
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.arc(xs[i], cy, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = textCol;
-      ctx.fillText(STAGES[i].label, xs[i], height - 6);
-    }
-  }
-
-  function startConduitLoop() {
-    if (prefersReducedMotion()) {
-      drawFlowConduit();
-      return;
-    }
-    let last = 0;
-    function frame(ts) {
-      if (last) {
-        state.conduitPhase = (state.conduitPhase + (ts - last) * 0.00028) % 1;
-      }
-      last = ts;
-      if (state.tab === 'overview') {
-        drawFlowConduit();
-      }
-      state.conduitRaf = requestAnimationFrame(frame);
-    }
-    state.conduitRaf = requestAnimationFrame(frame);
-  }
-
-  /* ==================== SLIDE-OVER INSPECTOR SHEET (SPRING + DRAG) ==================== */
+  /* ==================== SLIDE-OVER INSPECTOR SHEET (APPLE SPRING + DRAG) ==================== */
 
   function applySheetTranslateX(px) {
     if (state.inspectorAnim) {
@@ -1496,7 +2744,7 @@
       try {
         el.inspectorDragHandle.releasePointerCapture(e.pointerId);
       } catch (_err) {
-        // ignore if already released
+        // ignore
       }
       const width = Math.max(320, el.inspectorSheet.getBoundingClientRect().width || 560);
       let vx = 0;
@@ -1526,7 +2774,7 @@
 
     el.inspectorTitle.textContent = asset.name || asset.id;
     const status = summary ? summary.status : 'HEALTHY';
-    el.inspectorStatus.textContent = status;
+    el.inspectorStatus.textContent = severityShape(status) + ' ' + status;
     el.inspectorStatus.dataset.tone = severityTone(status);
     el.inspectorMeta.textContent = [
       asset.id,
@@ -1537,18 +2785,22 @@
     el.inspectorScorePill.textContent = (summary ? summary.health_score : 100) + '/100';
 
     if (summary && status !== 'HEALTHY' && (summary.worst_alert_summary || summary.worst_metric_label)) {
-      el.inspectorPeakBanner.textContent = 'Peak Anomaly: ' + (summary.worst_alert_summary || summary.worst_metric_label);
+      const cleanedPeak = String(summary.worst_alert_summary || summary.worst_metric_label)
+        .replace(/^peak:?\s+/i, '')
+        .replace(/(\d)\s+C\b/g, '$1 °C')
+        .replace(/mm\/s\/sample/g, 'mm/s·t');
+      el.inspectorPeakBanner.textContent = 'Peak: ' + cleanedPeak;
       el.inspectorPeakBanner.dataset.tone = status === 'CRITICAL' ? 'crit' : 'warn';
       el.inspectorPeakBanner.classList.remove('hidden');
     } else {
       el.inspectorPeakBanner.classList.add('hidden');
     }
 
-    // Available metrics for this asset
+    const topAlert = highestAlertForAsset(run, assetId);
     const points = (run.telemetry_series && run.telemetry_series[assetId]) || [];
     const available = METRIC_DEFS.filter((m) => points.some((p) => p[m.key] !== undefined && p[m.key] !== null));
     if (!available.some((m) => m.key === state.inspectorMetricKey)) {
-      state.inspectorMetricKey = pickDefaultInspectorMetric(summary, available);
+      state.inspectorMetricKey = pickDefaultInspectorMetric(summary, available, topAlert);
     }
 
     clearEl(el.inspectorMetricTabs);
@@ -1567,7 +2819,6 @@
 
     drawInspectorChart();
 
-    // Active alerts
     clearEl(el.inspectorAlertsList);
     const alerts = (run.alerts || []).filter((a) => a.asset_id === assetId);
     if (alerts.length === 0) {
@@ -1577,39 +2828,38 @@
         const chips = h('div', { className: 'evidence-chips' });
         if (a.evidence) {
           for (const [k, v] of Object.entries(a.evidence)) {
-            chips.appendChild(h('span', { className: 'evidence-chip', text: k + ': ' + v }));
+            chips.appendChild(h('span', { className: 'evidence-chip', text: k + '=' + v }));
           }
         }
-        el.inspectorAlertsList.appendChild(h('div', { className: 'action-card', dataset: { tone: severityTone(a.severity) } }, [
-          h('div', { className: 'action-card-top' }, [
-            h('span', { className: 'status-pill', dataset: { tone: severityTone(a.severity) }, text: a.severity + ' · ' + a.rule_id }),
-            h('span', { className: 'wo-meta-line', text: fmtTimeUTC(a.timestamp) + ' UTC' })
+        el.inspectorAlertsList.appendChild(h('div', { className: 'sheet-item', dataset: { tone: severityTone(a.severity) } }, [
+          h('div', { className: 'sheet-item-head' }, [
+            h('span', { className: 'status-tag', dataset: { tone: severityTone(a.severity) }, text: severityShape(a.severity) + ' ' + a.rule_id + ' · ' + a.severity }),
+            h('span', { className: 'mono-meta', text: fmtTimeUTC(a.timestamp) + ' UTC' })
           ]),
-          h('strong', { text: a.rule_title }),
-          h('p', { className: 'action-card-msg', text: a.message }),
-          a.recommended_action ? h('p', { className: 'action-card-next', text: a.recommended_action }) : null,
+          h('strong', { text: a.rule_title + ' — ' + conciseSymptomLine(a, null) }),
+          a.recommended_action ? h('p', { className: 'sheet-item-next', text: a.recommended_action }) : null,
           chips.childNodes.length ? chips : null
         ]));
       }
     }
 
-    // Linked Work Orders
     clearEl(el.inspectorWoList);
     const orders = (run.work_orders || []).filter((w) => w.asset_id === assetId);
     if (orders.length === 0) {
-      el.inspectorWoList.appendChild(h('div', { className: 'empty-state', text: 'No SAP PM work orders for this unit.' }));
+      el.inspectorWoList.appendChild(h('div', { className: 'empty-state', text: 'No SAP PM work orders.' }));
     } else {
       for (const wo of orders) {
-        el.inspectorWoList.appendChild(h('div', { className: 'action-card' }, [
-          h('strong', { text: wo.summary }),
-          buildWorkOrderControls(run.run_id, wo, true)
-        ]));
+        el.inspectorWoList.appendChild(buildInspectorWorkOrderControls(run.run_id, wo));
       }
     }
   }
 
-  function pickDefaultInspectorMetric(summary, available) {
+  function pickDefaultInspectorMetric(summary, available, topAlert) {
     if (!available.length) return '';
+    if (topAlert) {
+      const alertKey = metricKeyForAlert(topAlert);
+      if (alertKey && available.some((m) => m.key === alertKey)) return alertKey;
+    }
     const worst = [
       summary && summary.worst_alert_summary ? summary.worst_alert_summary : '',
       summary && summary.worst_metric_label ? summary.worst_metric_label : ''
@@ -1621,7 +2871,8 @@
     if (worst.includes('tkph') && available.some((m) => m.key === 'tire_tkph')) return 'tire_tkph';
     if (worst.includes('vib') && available.some((m) => m.key === 'vibration_mms')) return 'vibration_mms';
     if (worst.includes('energy') && available.some((m) => m.key === 'specific_energy_kwh_per_t')) return 'specific_energy_kwh_per_t';
-    if (worst.includes('fatigue') && available.some((m) => m.key === 'fatigue_score')) return 'fatigue_score';
+    if ((worst.includes('fatigue') || worst.includes('micro-sleep') || worst.includes('microsleep')) && available.some((m) => m.key === 'fatigue_score')) return 'fatigue_score';
+    if ((worst.includes('overspeed') || worst.includes('km/h')) && available.some((m) => m.key === 'speed_kmh')) return 'speed_kmh';
     return available[0].key;
   }
 
@@ -1631,15 +2882,15 @@
     const { ctx, width, height } = setupHiDPICanvas(canvas);
     ctx.clearRect(0, 0, width, height);
 
+    const p = palette();
     const points = (state.currentRun.telemetry_series && state.currentRun.telemetry_series[state.inspectorAssetId]) || [];
     const def = METRIC_DEFS.find((m) => m.key === state.inspectorMetricKey);
-    const muted = readCssVar('--text-muted', '#94a5ba');
 
     if (!def || points.length === 0) {
-      ctx.fillStyle = muted;
-      ctx.font = '500 13px system-ui, sans-serif';
+      ctx.fillStyle = p.muted;
+      ctx.font = '500 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('No per-tick time series recorded for this unit.', width / 2, height / 2);
+      ctx.fillText('No per-tick time series recorded.', width / 2, height / 2);
       return;
     }
 
@@ -1656,8 +2907,8 @@
     }
     if (vals.length === 0) return;
 
-    let minV = Math.min(...vals.map((p) => p.v));
-    let maxV = Math.max(...vals.map((p) => p.v));
+    let minV = Math.min(...vals.map((pt) => pt.v));
+    let maxV = Math.max(...vals.map((pt) => pt.v));
     if (def.limit !== null && def.limit !== undefined) {
       minV = Math.min(minV, def.limit);
       maxV = Math.max(maxV, def.limit);
@@ -1669,10 +2920,10 @@
     minV -= span * 0.12;
     maxV += span * 0.14;
 
-    const padL = 46;
-    const padR = 16;
-    const padT = 18;
-    const padB = 26;
+    const padL = 44;
+    const padR = 14;
+    const padT = 16;
+    const padB = 22;
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
     const maxIdx = Math.max(1, points.length - 1);
@@ -1680,11 +2931,11 @@
     const xOf = (idx) => padL + (idx / maxIdx) * plotW;
     const yOf = (v) => padT + (1 - (v - minV) / (maxV - minV)) * plotH;
 
-    // Subtle horizontal grid
-    ctx.strokeStyle = readCssVar('--hairline', 'rgba(255,255,255,0.09)');
+    // Calibrated grid
+    ctx.strokeStyle = p.hairline;
     ctx.lineWidth = 1;
-    ctx.font = '500 11px ui-monospace, monospace';
-    ctx.fillStyle = muted;
+    ctx.font = '500 10px ui-monospace, monospace';
+    ctx.fillStyle = p.muted;
     ctx.textAlign = 'right';
     for (let g = 0; g <= 3; g++) {
       const gv = minV + ((maxV - minV) * g) / 3;
@@ -1693,43 +2944,42 @@
       ctx.moveTo(padL, gy);
       ctx.lineTo(width - padR, gy);
       ctx.stroke();
-      ctx.fillText(gv.toFixed(gv >= 100 ? 0 : 1), padL - 6, gy + 4);
+      ctx.fillText(gv.toFixed(Math.abs(gv) >= 100 ? 0 : (Math.abs(gv) >= 10 ? 1 : 2)), padL - 6, gy + 3);
     }
 
-    // Danger threshold dashed line(s)
-    const critCol = readCssVar('--crit', '#ff5b57');
+    // Threshold dashed lines
     const drawLimitLine = (lim, lbl) => {
       const ly = yOf(lim);
       ctx.save();
-      ctx.strokeStyle = critCol;
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = p.crit;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(padL, ly);
       ctx.lineTo(width - padR, ly);
       ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = critCol;
+      ctx.fillStyle = p.crit;
       ctx.textAlign = 'left';
-      ctx.fillText(lbl, padL + 6, Math.max(padT + 10, ly - 5));
+      ctx.fillText(lbl, padL + 5, Math.max(padT + 10, ly - 4));
     };
     if (def.limit !== null && def.limit !== undefined) {
-      drawLimitLine(def.limit, 'Limit ' + def.limit + ' ' + def.unit);
+      drawLimitLine(def.limit, 'LIMIT ' + def.limit + ' ' + def.unit);
     }
     if (def.limitLow !== undefined) {
-      drawLimitLine(def.limitLow, 'Min ' + def.limitLow + ' ' + def.unit);
+      drawLimitLine(def.limitLow, 'MIN ' + def.limitLow + ' ' + def.unit);
     }
 
     // EWMA overlay
     if (ewmaVals.length > 1) {
       ctx.save();
-      ctx.strokeStyle = readCssVar('--info', '#5aa9ff');
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = p.info;
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ewmaVals.forEach((p, idx) => {
-        const px = xOf(p.i);
-        const py = yOf(p.v);
+      ewmaVals.forEach((pt, idx) => {
+        const px = xOf(pt.i);
+        const py = yOf(pt.v);
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
@@ -1737,46 +2987,40 @@
       ctx.restore();
     }
 
-    // Main series curve
-    const lineCol = readCssVar('--' + def.colorKey, '#e58a47');
+    // Primary curve
+    const lineCol = readCssVar('--' + def.colorKey, p.copper);
     ctx.strokeStyle = lineCol;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.1;
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    vals.forEach((p, idx) => {
-      const px = xOf(p.i);
-      const py = yOf(p.v);
+    vals.forEach((pt, idx) => {
+      const px = xOf(pt.i);
+      const py = yOf(pt.v);
       if (idx === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
     ctx.stroke();
 
-    // Highlight extreme peak/min/band-deviation point
+    // Extreme point (including band-extreme for matte_temp_c)
     let extreme = vals[0];
     if (def.limitDir === 'band' && def.limit !== null && def.limit !== undefined && def.limitLow !== undefined) {
       const mid = (def.limit + def.limitLow) / 2;
       let maxDev = Math.abs(extreme.v - mid);
-      for (const p of vals) {
-        const dev = Math.abs(p.v - mid);
-        if (dev > maxDev || (dev === maxDev && p.v > extreme.v)) {
-          extreme = p;
+      for (const pt of vals) {
+        const dev = Math.abs(pt.v - mid);
+        if (dev > maxDev || (dev === maxDev && pt.v > extreme.v)) {
+          extreme = pt;
           maxDev = dev;
         }
       }
     } else if (def.limitDir === 'low') {
-      for (const p of vals) {
-        if (p.v < extreme.v) extreme = p;
-      }
+      for (const pt of vals) if (pt.v < extreme.v) extreme = pt;
     } else {
-      for (const p of vals) {
-        if (p.v > extreme.v) extreme = p;
-      }
+      for (const pt of vals) if (pt.v > extreme.v) extreme = pt;
     }
-    const exX = xOf(extreme.i);
-    const exY = yOf(extreme.v);
     ctx.fillStyle = lineCol;
     ctx.beginPath();
-    ctx.arc(exX, exY, 4.5, 0, Math.PI * 2);
+    ctx.arc(xOf(extreme.i), yOf(extreme.v), 4, 0, Math.PI * 2);
     ctx.fill();
 
     // Hover crosshair
@@ -1785,8 +3029,8 @@
       const hx = xOf(hp.i);
       const hy = yOf(hp.v);
       ctx.save();
-      ctx.strokeStyle = readCssVar('--text-primary', '#ffffff');
-      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = p.ink;
+      ctx.globalAlpha = 0.4;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(hx, padT);
@@ -1794,17 +3038,15 @@
       ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = readCssVar('--text-primary', '#ffffff');
+      ctx.fillStyle = p.ink;
       ctx.beginPath();
-      ctx.arc(hx, hy, 5, 0, Math.PI * 2);
+      ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      el.inspectorHoverReadout.textContent = 'Tick #' + (hp.i + 1) + ' (' + fmtTimeUTC(hp.ts) + ' UTC): ' +
-        hp.v.toFixed(2) + ' ' + def.unit;
+      el.inspectorHoverReadout.textContent = '#' + (hp.i + 1) + ' (' + fmtTimeUTC(hp.ts) + '): ' + hp.v.toFixed(2) + ' ' + def.unit;
     } else {
       const extremeLabel = def.limitDir === 'band' ? 'Extreme: ' : (def.limitDir === 'low' ? 'Min: ' : 'Peak: ');
-      el.inspectorHoverReadout.textContent = extremeLabel +
-        extreme.v.toFixed(2) + ' ' + def.unit + ' at tick #' + (extreme.i + 1) + ' · hover to scrub';
+      el.inspectorHoverReadout.textContent = extremeLabel + extreme.v.toFixed(2) + ' ' + def.unit + ' @ #' + (extreme.i + 1);
     }
   }
 
@@ -1817,13 +3059,11 @@
       const vals = [];
       for (let i = 0; i < points.length; i++) {
         const v = points[i][def.key];
-        if (v !== undefined && v !== null) {
-          vals.push({ i, v: Number(v) });
-        }
+        if (v !== undefined && v !== null) vals.push({ i, v: Number(v) });
       }
       if (!vals.length) return;
       const rect = el.inspectorChartCanvas.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 46) / Math.max(1, rect.width - 62)));
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 58)));
       const denom = Math.max(1, points.length - 1);
       let bestIdx = 0;
       let bestDist = Infinity;
@@ -1843,7 +3083,7 @@
     });
   }
 
-  /* ==================== WORKSPACE 2: LIVE LAB, SSE, CHAOS & UPLOAD ==================== */
+  /* ==================== WORKSPACE 2: LIVE LAB (BAGAN #5 & #6) ==================== */
 
   function connectLiveSSE() {
     if (state.liveSource) {
@@ -1907,7 +3147,7 @@
       const st = await apiFetch('/api/live/state');
       applyLiveState(st);
     } catch (_err) {
-      // live gateway may be unavailable in test-only builds
+      // ignore in test-only builds
     }
   }
 
@@ -1917,12 +3157,10 @@
     const running = Boolean(st.live_sim_running);
 
     el.liveNavDot.classList.toggle('is-live', running);
-    el.liveStatusPill.textContent = running
-      ? ('STREAMING · ' + scenarioLabel(st.live_sim_scenario).toUpperCase())
-      : 'STANDBY';
+    el.liveStatusPill.textContent = running ? ('LIVE · ' + scenarioLabel(st.live_sim_scenario).toUpperCase()) : 'STANDBY';
     el.liveStatusPill.dataset.tone = running ? 'ok' : 'muted';
-    el.btnLiveToggle.textContent = running ? 'Stop Live Mine' : 'Start Live Mine';
-    el.btnLiveToggle.className = running ? 'btn btn-danger-soft' : 'btn btn-primary';
+    el.btnLiveToggle.textContent = running ? 'Stop' : 'Start Live \u25B6';
+    el.btnLiveToggle.className = running ? 'btn btn-danger-soft btn-sm' : 'btn btn-primary btn-sm';
 
     el.liveStatTick.textContent = String(st.live_sim_tick || 0);
     el.liveStatWal.textContent = fmtBytes(st.wal_bytes || 0);
@@ -1933,17 +3171,21 @@
 
     el.btnOpenLiveRun.classList.toggle('hidden', !st.active_run_id);
 
-    // Chaos badges
-    el.chaosLteBadge.textContent = st.lte_cut ? 'OFFLINE (BUFFERING)' : 'ONLINE';
+    // Chaos LEDs & badges
+    el.chaosLteLed.dataset.tone = st.lte_cut ? 'crit' : 'ok';
+    el.chaosLteBadge.textContent = st.lte_cut ? 'BUFFERING' : 'ONLINE';
     el.chaosLteBadge.dataset.tone = st.lte_cut ? 'crit' : 'ok';
-    el.btnChaosLte.textContent = st.lte_cut ? 'Restore LTE Link' : 'Cut LTE Link';
+    el.btnChaosLte.textContent = st.lte_cut ? 'Restore LTE' : 'Cut LTE';
 
-    el.chaosSapBadge.textContent = st.sap_outage ? '503 OUTAGE' : 'SAP ONLINE';
+    el.chaosSapLed.dataset.tone = st.sap_outage ? 'crit' : 'ok';
+    el.chaosSapBadge.textContent = st.sap_outage ? '503 DOWN' : 'ONLINE';
     el.chaosSapBadge.dataset.tone = st.sap_outage ? 'crit' : 'ok';
-    el.btnChaosSap.textContent = st.sap_outage ? 'Restore SAP Server' : 'Simulate SAP 503';
+    el.btnChaosSap.textContent = st.sap_outage ? 'Restore SAP' : 'Simulate 503';
 
     if (Array.isArray(st.recent_events) && state.liveFeed.length === 0 && st.recent_events.length > 0) {
       state.liveFeed = st.recent_events.slice().reverse().slice(0, 40);
+      renderLiveFeed();
+    } else if (state.liveFeed.length === 0) {
       renderLiveFeed();
     }
   }
@@ -1958,7 +3200,7 @@
   function renderLiveFeed() {
     clearEl(el.liveEventFeed);
     if (state.liveFeed.length === 0) {
-      el.liveEventFeed.appendChild(h('div', { className: 'empty-state', text: 'Start Live Mine or toggle a Chaos switch to watch real WAL, rule, and SAP events stream here.' }));
+      el.liveEventFeed.appendChild(h('div', { className: 'empty-state', text: 'Standby — click Start Live or trigger a Chaos switch.' }));
       return;
     }
     for (const ev of state.liveFeed) {
@@ -1967,12 +3209,10 @@
         : (ev.type === 'wal_buffered' || ev.type === 'sap_retry' || ev.type === 'torn_wal_recovered'
           ? 'warn'
           : (ev.type === 'sap_delivered' || ev.type === 'wal_flushed' ? 'ok' : 'info'));
-      el.liveEventFeed.appendChild(h('div', { className: 'feed-entry', dataset: { tone } }, [
-        h('div', { className: 'feed-entry-top' }, [
-          h('span', { text: ev.headline }),
-          h('span', { className: 'feed-entry-time', text: fmtTimeUTC(ev.timestamp) })
-        ]),
-        ev.detail ? h('span', { className: 'feed-entry-detail', text: ev.detail }) : null
+      el.liveEventFeed.appendChild(h('div', { className: 'feed-row', title: ev.detail || ev.headline }, [
+        h('span', { className: 'feed-time', text: fmtTimeUTC(ev.timestamp) }),
+        h('span', { className: 'feed-dot', dataset: { tone }, 'aria-hidden': 'true' }),
+        h('span', { className: 'feed-text', text: ev.headline })
       ]));
     }
   }
@@ -1999,86 +3239,104 @@
     if (state.tab === 'live') drawLiveOscilloscope();
   }
 
+  /* ---- BAGAN #5: Live Sensor Oscilloscope ---- */
   function drawLiveOscilloscope() {
-    const canvas = el.liveOscCanvas;
-    if (!canvas) return;
-    const { ctx, width, height } = setupHiDPICanvas(canvas);
+    if (!el.liveOscCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.liveOscCanvas);
     ctx.clearRect(0, 0, width, height);
 
-    const muted = readCssVar('--text-muted', '#94a5ba');
-    const padL = 42;
-    const padR = 14;
+    const p = palette();
+    const padL = 40;
+    const padR = 68;
     const padT = 26;
-    const padB = 22;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-
-    // Grid & 100% danger line
+    const padB = 18;
+    const plotW = Math.max(40, width - padL - padR);
+    const plotH = Math.max(40, height - padT - padB);
     const yOfPct = (pct) => padT + (1 - Math.max(0, Math.min(130, pct)) / 130) * plotH;
-    ctx.strokeStyle = readCssVar('--hairline', 'rgba(255,255,255,0.09)');
+
+    // Calibrated horizontal grid
+    ctx.strokeStyle = p.hairline;
     ctx.lineWidth = 1;
-    ctx.font = '500 10px ui-monospace, monospace';
-    ctx.fillStyle = muted;
+    ctx.font = '500 9.5px ui-monospace, monospace';
+    ctx.fillStyle = p.muted;
     ctx.textAlign = 'right';
-    for (const mark of [0, 50, 100]) {
+    for (const mark of [0, 50, 100, 125]) {
       const y = yOfPct(mark);
       ctx.beginPath();
       ctx.moveTo(padL, y);
-      ctx.lineTo(width - padR, y);
+      ctx.lineTo(padL + plotW, y);
       ctx.stroke();
-      ctx.fillText(mark + '%', padL - 6, y + 3);
+      ctx.fillText(mark + '%', padL - 5, y + 3);
     }
 
-    const critCol = readCssVar('--crit', '#ff5b57');
+    // 100% Limit rule
+    const limY = yOfPct(100);
     ctx.save();
-    ctx.strokeStyle = critCol;
-    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = p.crit;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 3]);
     ctx.beginPath();
-    ctx.moveTo(padL, yOfPct(100));
-    ctx.lineTo(width - padR, yOfPct(100));
+    ctx.moveTo(padL, limY);
+    ctx.lineTo(padL + plotW, limY);
     ctx.stroke();
     ctx.restore();
+    ctx.fillStyle = p.crit;
+    ctx.textAlign = 'left';
+    ctx.fillText('100% LIMIT', padL + 5, limY - 4);
 
     const channels = [
-      { key: 'coolant', label: 'Coolant', max: 108, unit: 'C', color: critCol },
-      { key: 'so2', label: 'SO2', max: 250, unit: 'ppm', color: readCssVar('--warn', '#f0a43b') },
-      { key: 'vib', label: 'Vib', max: 7.5, unit: 'mm/s', color: readCssVar('--info', '#5aa9ff') },
-      { key: 'matte', label: 'Matte', max: 1310, unit: 'C', color: readCssVar('--copper', '#e58a47') }
+      { key: 'coolant', label: 'Coolant', max: 108, unit: '°C', dec: 0, color: p.crit },
+      { key: 'so2', label: 'SO2', max: 250, unit: 'ppm', dec: 0, color: p.warn },
+      { key: 'matte', label: 'Matte', max: 1310, unit: '°C', dec: 0, color: p.copper },
+      { key: 'vib', label: 'Vib', max: 7.5, unit: 'mm/s', dec: 1, color: p.info }
     ];
 
     if (state.liveSeries.length === 0) {
-      ctx.fillStyle = muted;
-      ctx.font = '500 13px system-ui, sans-serif';
+      ctx.fillStyle = p.muted;
+      ctx.font = '500 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('Click "Start Live Mine" to stream real-time sensor telemetry.', width / 2, height / 2);
+      ctx.fillText('Click Start Live to stream real-time sensor traces.', padL + plotW * 0.5, padT + plotH * 0.54);
       return;
     }
 
     const last = state.liveSeries[state.liveSeries.length - 1];
     ctx.textAlign = 'left';
-    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.font = '700 10px ui-monospace, monospace';
     let lx = padL;
     for (const ch of channels) {
-      const txt = ch.label + ': ' + last[ch.key].toFixed(ch.key === 'vib' ? 1 : 0) + ' ' + ch.unit;
+      const valStr = last[ch.key].toFixed(ch.dec) + ch.unit;
+      const txt = ch.label + ' ' + valStr;
       ctx.fillStyle = ch.color;
       ctx.fillText(txt, lx, 15);
-      lx += ctx.measureText(txt).width + 14;
+      lx += ctx.measureText(txt).width + 12;
 
       ctx.strokeStyle = ch.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.9;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
+      let lastX = padL;
+      let lastY = yOfPct(0);
       state.liveSeries.forEach((pt, idx) => {
         const px = padL + (idx / Math.max(1, state.liveSeries.length - 1)) * plotW;
         const py = yOfPct((pt[ch.key] / ch.max) * 100);
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
+        lastX = px;
+        lastY = py;
       });
       ctx.stroke();
+
+      // Right-edge live tag
+      ctx.fillStyle = ch.color;
+      ctx.beginPath();
+      ctx.arc(lastX, lastY, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '700 9.5px ui-monospace, monospace';
+      ctx.fillText(valStr, padL + plotW + 6, lastY + 3);
     }
   }
 
-  /* ==================== SHIFT REPLAY & 1:1 DRAGGABLE SCRUBBER ==================== */
-
+  /* ---- BAGAN #6: 1:1 Draggable Calibrated Timeline Scrubber ---- */
   function parseTimestampMs(iso) {
     if (!iso) return NaN;
     const ms = Date.parse(iso);
@@ -2098,9 +3356,7 @@
     const timestamps = Array.from(byTs.keys()).sort((a, b) => {
       const aMs = parseTimestampMs(a);
       const bMs = parseTimestampMs(b);
-      if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
-        return aMs - bMs;
-      }
+      if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) return aMs - bMs;
       return a < b ? -1 : (a > b ? 1 : 0);
     });
     const allAlerts = Array.isArray(run.alerts) ? run.alerts : [];
@@ -2115,9 +3371,7 @@
         alerts: allAlerts.filter((a) => {
           if (isLast || !a.timestamp) return true;
           const aMs = parseTimestampMs(a.timestamp);
-          if (!Number.isNaN(aMs) && !Number.isNaN(tsMs)) {
-            return aMs <= tsMs;
-          }
+          if (!Number.isNaN(aMs) && !Number.isNaN(tsMs)) return aMs <= tsMs;
           return a.timestamp <= ts;
         })
       };
@@ -2134,7 +3388,7 @@
     const es = new EventSource('/api/runs/' + encodeURIComponent(state.currentRunId) + '/stream?speed=' + encodeURIComponent(speed));
     state.replaySource = es;
     state.replayPlaying = true;
-    el.btnReplayToggle.textContent = 'Stop Replay';
+    el.btnReplayToggle.textContent = 'Stop';
 
     es.addEventListener('tick', (e) => {
       try {
@@ -2144,7 +3398,7 @@
         state.scrubberProgress = d.total_ticks > 1 ? idx / (d.total_ticks - 1) : 1;
         renderReplayFrame(idx, d);
       } catch (_err) {
-        // ignore parse glitch
+        // ignore
       }
     });
     es.addEventListener('done', () => {
@@ -2162,13 +3416,13 @@
       state.replaySource = null;
     }
     state.replayPlaying = false;
-    el.btnReplayToggle.textContent = 'Replay Shift';
+    el.btnReplayToggle.textContent = 'Replay';
   }
 
   function renderReplayFrame(idx, sseTick) {
     const total = state.replayTicks.length;
     if (total === 0) {
-      el.replayStatusText.textContent = 'No per-tick telemetry series available for this shift.';
+      el.replayStatusText.textContent = 'No per-tick series';
       clearEl(el.replayStageStrip);
       drawScrubber();
       return;
@@ -2177,9 +3431,8 @@
     const frame = sseTick || state.replayTicks[clamped];
     const alerts = frame.alerts || [];
     const crit = alerts.filter((a) => a.severity === 'CRITICAL').length;
-    el.replayStatusText.textContent = 'Tick ' + (clamped + 1) + ' / ' + total +
-      ' · ' + fmtTimeUTC(frame.timestamp) + ' UTC · ' + alerts.length + ' active alert(s)' +
-      (crit ? ' (' + crit + ' CRITICAL)' : '');
+    el.replayStatusText.textContent = 'T' + (clamped + 1) + '/' + total + ' · ' + fmtTimeUTC(frame.timestamp) +
+      ' · ' + alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') + (crit ? (' (' + crit + ' CRIT)') : '');
 
     clearEl(el.replayStageStrip);
     for (const st of STAGES) {
@@ -2188,32 +3441,41 @@
         ? 'crit'
         : (zoneAlerts.length > 0 ? 'warn' : 'ok');
       el.replayStageStrip.appendChild(h('span', {
-        className: 'replay-pill',
+        className: 'status-tag',
         dataset: { tone },
-        text: st.label + ': ' + (zoneAlerts.length ? zoneAlerts.length + ' alert(s)' : 'Nominal')
+        text: st.short + ' ' + (zoneAlerts.length ? zoneAlerts.length + '!' : 'OK')
       }));
     }
     drawScrubber();
   }
 
   function drawScrubber() {
-    if (state.tab !== 'live') return;
-    const canvas = el.scrubberCanvas;
-    if (!canvas) return;
-    const { ctx, width, height } = setupHiDPICanvas(canvas);
+    if (state.tab !== 'live' || !el.scrubberCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.scrubberCanvas);
     ctx.clearRect(0, 0, width, height);
 
-    const padX = 22;
+    const p = palette();
+    const padX = 18;
     const trackW = Math.max(20, width - padX * 2);
-    const cy = height * 0.48;
-    const trackCol = readCssVar('--hairline-strong', 'rgba(255,255,255,0.2)');
-    const copper = readCssVar('--copper', '#e58a47');
-    const critCol = readCssVar('--crit', '#ff5b57');
-    const muted = readCssVar('--text-muted', '#94a5ba');
+    const cy = height * 0.52;
 
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = trackCol;
-    ctx.lineWidth = 6;
+    // Calibrated Swiss tick ruler
+    const total = Math.max(1, state.replayTicks.length);
+    const tickCount = Math.min(30, Math.max(10, total));
+    for (let i = 0; i <= tickCount; i++) {
+      const tx = padX + (i / tickCount) * trackW;
+      const major = i % 5 === 0;
+      ctx.strokeStyle = major ? p.hairlineStrong : p.hairline;
+      ctx.lineWidth = major ? 1.2 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(tx, cy + 5);
+      ctx.lineTo(tx, cy + (major ? 12 : 9));
+      ctx.stroke();
+    }
+
+    // Track rail
+    ctx.strokeStyle = p.hairlineStrong;
+    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(padX, cy);
     ctx.lineTo(padX + trackW, cy);
@@ -2221,23 +3483,22 @@
 
     const thumbX = padX + state.scrubberProgress * trackW + state.scrubberDragOffset;
     const clampedFillX = Math.max(padX, Math.min(padX + trackW, thumbX));
-    ctx.strokeStyle = copper;
+    ctx.strokeStyle = p.copper;
+    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(padX, cy);
     ctx.lineTo(clampedFillX, cy);
     ctx.stroke();
 
-    // Draw alert tick markers along timeline (clamping alerts after lastTick to 1.0)
-    const total = state.replayTicks.length;
-    if (total > 1 && state.currentRun && Array.isArray(state.currentRun.alerts)) {
+    // Diamond alert markers along timeline
+    if (state.replayTicks.length > 1 && state.currentRun && Array.isArray(state.currentRun.alerts)) {
       const tsToIdx = new Map(state.replayTicks.map((t, i) => [t.timestamp, i]));
       const firstMs = parseTimestampMs(state.replayTicks[0].timestamp);
-      const lastMs = parseTimestampMs(state.replayTicks[total - 1].timestamp);
-      ctx.fillStyle = critCol;
+      const lastMs = parseTimestampMs(state.replayTicks[state.replayTicks.length - 1].timestamp);
       for (const a of state.currentRun.alerts) {
         let ratio = null;
         if (tsToIdx.has(a.timestamp)) {
-          ratio = tsToIdx.get(a.timestamp) / (total - 1);
+          ratio = tsToIdx.get(a.timestamp) / (state.replayTicks.length - 1);
         } else {
           const aMs = parseTimestampMs(a.timestamp);
           if (!Number.isNaN(aMs) && !Number.isNaN(firstMs) && !Number.isNaN(lastMs)) {
@@ -2248,26 +3509,33 @@
         }
         if (ratio !== null) {
           const mx = padX + Math.max(0, Math.min(1, ratio)) * trackW;
-          ctx.fillRect(mx - 1.5, cy - 11, 3, 7);
+          const my = cy - 11;
+          ctx.fillStyle = a.severity === 'CRITICAL' ? p.crit : p.warn;
+          ctx.beginPath();
+          ctx.moveTo(mx, my - 4);
+          ctx.lineTo(mx + 4, my);
+          ctx.lineTo(mx, my + 4);
+          ctx.lineTo(mx - 4, my);
+          ctx.closePath();
+          ctx.fill();
         }
       }
     }
 
-    // Thumb knob
-    ctx.fillStyle = readCssVar('--text-primary', '#ffffff');
-    ctx.beginPath();
-    ctx.arc(thumbX, cy, 8.5, 0, Math.PI * 2);
+    // Crisp instrument cursor thumb
+    ctx.fillStyle = p.ink;
+    ctx.strokeStyle = p.copper;
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, thumbX - 5, cy - 9, 10, 18, 2);
     ctx.fill();
-    ctx.strokeStyle = copper;
-    ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    ctx.font = '600 10px ui-monospace, monospace';
-    ctx.fillStyle = muted;
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    ctx.fillStyle = p.muted;
     ctx.textAlign = 'left';
-    ctx.fillText('00:00', padX, height - 6);
+    ctx.fillText('T1', padX, height - 4);
     ctx.textAlign = 'right';
-    ctx.fillText(String(total).padStart(2, '0') + ' ticks', width - padX, height - 6);
+    ctx.fillText('T' + state.replayTicks.length, width - padX, height - 4);
   }
 
   function setupScrubberDrag() {
@@ -2279,7 +3547,7 @@
     let dragging = false;
     function updateFromPointer(clientX) {
       const rect = el.scrubberCanvas.getBoundingClientRect();
-      const padX = 22;
+      const padX = 18;
       const trackW = Math.max(20, rect.width - padX * 2);
       const raw = (clientX - rect.left - padX) / trackW;
       if (raw < 0) {
@@ -2336,9 +3604,7 @@
     const format = isCsv ? 'csv' : 'ndjson';
     const ct = isCsv ? 'text/csv' : 'application/x-ndjson';
 
-    el.uploadStatusMsg.textContent = 'Uploading & evaluating ' + file.name + '...';
-    el.uploadStatusMsg.classList.remove('hidden');
-
+    el.uploadStatusMsg.textContent = 'Evaluating ' + file.name + '...';
     try {
       const text = await file.text();
       const run = await apiFetch('/api/runs/upload?format=' + format + '&filename=' + encodeURIComponent(file.name), {
@@ -2346,19 +3612,19 @@
         headers: { 'Content-Type': ct },
         body: text
       });
-      el.uploadStatusMsg.textContent = 'Evaluated ' + file.name + ' (' + run.health_score + '/100, ' + (run.alerts || []).length + ' alerts)';
+      el.uploadStatusMsg.textContent = file.name + ' -> ' + run.health_score + '/100 (' + (run.alerts || []).length + ' alerts)';
       toast('Uploaded ' + file.name + ' -> ' + run.run_id, 'ok');
       await refreshRunsList(run.run_id);
       switchTab('overview');
     } catch (err) {
-      el.uploadStatusMsg.textContent = 'Upload failed: ' + err.message;
+      el.uploadStatusMsg.textContent = 'Failed: ' + err.message;
       toast('Upload error: ' + err.message, 'crit');
     } finally {
       el.uploadFileInput.value = '';
     }
   }
 
-  /* ==================== WORKSPACE 3: METAL BALANCE & WHAT-IF ==================== */
+  /* ==================== WORKSPACE 3: METAL BALANCE (BAGAN #7 & #8) ==================== */
 
   function syncWhatIfFromRun(run) {
     const rec = run && run.reconciliation;
@@ -2415,7 +3681,7 @@
     el.valCuRec.textContent = w.cuRecPct.toFixed(1) + '%';
     el.valClosureSim.textContent = w.closureGapPct.toFixed(1) + '%';
     el.valSmeltRec.textContent = w.smeltRecPct.toFixed(1) + '%';
-    el.valPrices.textContent = '$' + Math.round(w.cuPrice).toLocaleString('en-US') + '/t · $' + Math.round(w.auPrice) + '/g';
+    el.valPrices.textContent = '$' + Math.round(w.cuPrice).toLocaleString('en-US') + ' · $' + Math.round(w.auPrice);
   }
 
   function buildWhatIfInput() {
@@ -2500,11 +3766,11 @@
     const balanced = haulVarBps <= 350 && closureBps <= 250 && smelterRecBps >= 9550 && solidsBps <= 200 && auCloseBps <= 300;
 
     const alerts = [];
-    if (haulVarBps > 350) alerts.push({ rule_id: 'BIJIH013', severity: 'HIGH', message: 'Pit-to-crusher haulage variance ' + fmtPct(haulVarBps) + ' exceeds 3.50% limit.' });
-    if (closureBps > 250) alerts.push({ rule_id: 'BIJIH014', severity: 'HIGH', message: 'Copper closure error ' + fmtPct(closureBps) + ' exceeds 2.50% limit.' });
-    if (cuRecBps < 8400 || cuRecBps < 8500) alerts.push({ rule_id: 'BIJIH015', severity: 'MEDIUM', message: 'Concentrator copper recovery ' + fmtPct(cuRecBps) + ' dropped below target band.' });
+    if (haulVarBps > 350) alerts.push({ rule_id: 'BIJIH013', severity: 'HIGH', asset_id: 'CR-PRI-01', observed_value: haulVarBps / 100, threshold_value: 3.5, unit: '%', message: 'Belt variance ' + fmtPct(haulVarBps) + ' > 3.50%' });
+    if (closureBps > 250) alerts.push({ rule_id: 'BIJIH014', severity: 'HIGH', asset_id: 'ML-FLOT-01', observed_value: closureBps / 100, threshold_value: 2.5, unit: '%', message: 'Cu closure ' + fmtPct(closureBps) + ' > 2.50%' });
+    if (cuRecBps < 8400 || cuRecBps < 8500) alerts.push({ rule_id: 'BIJIH015', severity: 'MEDIUM', asset_id: 'ML-FLOT-01', observed_value: cuRecBps / 100, threshold_value: 85.0, unit: '%', message: 'Cu recovery ' + fmtPct(cuRecBps) + ' below target' });
     if (smelterRecBps < 9550 || solidsBps > 200 || auCloseBps > 300) {
-      alerts.push({ rule_id: 'BIJIH018', severity: 'HIGH', message: 'Smelter recovery (' + fmtPct(smelterRecBps) + '), solids (' + fmtPct(solidsBps) + '), or Au closure (' + fmtPct(auCloseBps) + ') breached limit.' });
+      alerts.push({ rule_id: 'BIJIH018', severity: 'HIGH', asset_id: 'SM-FF-01', observed_value: smelterRecBps / 100, threshold_value: 95.5, unit: '%', message: 'Smelter ' + fmtPct(smelterRecBps) + ' / Solids ' + fmtPct(solidsBps) + ' / Au ' + fmtPct(auCloseBps) });
     }
 
     return {
@@ -2535,19 +3801,44 @@
     };
   }
 
+  function formatBalanceAlertChipText(a, rep) {
+    const rid = String(a.rule_id || '').toUpperCase();
+    const obs = Number(a.observed_value);
+    const thr = Number(a.threshold_value);
+    switch (rid) {
+      case 'BIJIH013': {
+        const v = Number.isFinite(obs) && obs > 0 ? obs : ((rep.haulage_variance_bps || 0) / 100);
+        const t = Number.isFinite(thr) && thr > 0 ? thr : 3.5;
+        return 'Belt variance ' + v.toFixed(2) + '% (> ' + t.toFixed(2) + '%)';
+      }
+      case 'BIJIH014': {
+        const v = Number.isFinite(obs) && obs > 0 ? obs : ((rep.closure_error_bps || 0) / 100);
+        const t = Number.isFinite(thr) && thr > 0 ? thr : 2.5;
+        return 'Cu closure ' + v.toFixed(2) + '% (> ' + t.toFixed(2) + '%)';
+      }
+      case 'BIJIH015': {
+        const v = Number.isFinite(obs) && obs > 0 ? obs : ((rep.cu_recovery_bps || 0) / 100);
+        const t = Number.isFinite(thr) && thr > 0 ? thr : 85.0;
+        return 'Cu recovery ' + v.toFixed(2) + '% (< ' + t.toFixed(1) + '%)';
+      }
+      case 'BIJIH016': {
+        const v = Number.isFinite(obs) && obs > 0 ? obs : ((rep.fuel_drift_bps || 0) / 100);
+        const t = Number.isFinite(thr) && thr > 0 ? thr : 18.0;
+        return 'Fuel drift +' + v.toFixed(2) + '% (> ' + t.toFixed(1) + '%)';
+      }
+      case 'BIJIH018':
+        return 'Smelter / Au balance breach';
+      default:
+        return a.message || a.rule_title || rid;
+    }
+  }
+
   function renderBalanceFromWhatIf(serverReport, serverImpactUSD, verdictMsg) {
     const rep = serverReport || computeLocalPreviewReport();
     state.sankeyLastReport = rep;
 
-    el.balanceVerdictPill.textContent = rep.balanced ? 'BALANCED' : 'IMBALANCED';
+    el.balanceVerdictPill.textContent = (rep.balanced ? '\u25CF BALANCED' : '\u25A0 IMBALANCED');
     el.balanceVerdictPill.dataset.tone = rep.balanced ? 'ok' : 'crit';
-
-    el.balCuRec.textContent = fmtPct(rep.cu_recovery_bps);
-    el.balAuRec.textContent = rep.feed_au_ug > 0 ? fmtPct(rep.au_recovery_bps) : 'N/A';
-    el.balCuClose.textContent = fmtPct(rep.closure_error_bps);
-    el.balSolids.textContent = fmtPct(rep.solids_closure_error_bps);
-    el.balSmelterRec.textContent = fmtPct(rep.smelter_recovery_bps);
-    el.balFuelDrift.textContent = (rep.fuel_drift_bps >= 0 ? '+' : '') + fmtPct(rep.fuel_drift_bps);
 
     const cuLossT = Math.abs(rep.unaccounted_cu_mg || 0) / 1e9;
     const auLossG = Math.abs(rep.unaccounted_au_ug || 0) / 1e6;
@@ -2556,35 +3847,54 @@
       : (rep.balanced ? 0 : Math.round(cuLossT * state.whatIf.cuPrice + auLossG * state.whatIf.auPrice));
     el.whatifImpactVal.textContent = fmtUSD(impact) + ' / shift';
 
-    if (verdictMsg) {
-      el.whatifVerdictText.textContent = verdictMsg;
-    } else {
-      el.whatifVerdictText.textContent = rep.balanced
-        ? 'Live preview: Metal and solids mass balance closes cleanly within tolerance.'
-        : 'Live preview: ' + (rep.alerts || []).length + ' balance breach(es) detected — click Verify Exact Integer Balance for Go math/big proof.';
-    }
+    el.whatifVerdictText.textContent = verdictMsg || (rep.balanced
+      ? 'Preview: mass balance closes cleanly.'
+      : 'Preview: ' + (rep.alerts || []).length + ' breach(es) · Verify Exact (Go)');
 
     clearEl(el.balanceAlertsList);
-    for (const a of (rep.alerts || [])) {
-      el.balanceAlertsList.appendChild(h('div', { className: 'action-card', dataset: { tone: severityTone(a.severity) } }, [
-        h('strong', { text: a.rule_id + ' · ' + a.severity }),
-        h('p', { className: 'action-card-msg', text: a.message })
+    const balAlerts = rep.alerts || [];
+    el.balanceAlertsList.classList.toggle('hidden', balAlerts.length === 0);
+    for (const a of balAlerts) {
+      const tone = severityTone(a.severity);
+      el.balanceAlertsList.appendChild(h('button', {
+        type: 'button',
+        className: 'balance-alert-chip',
+        dataset: { tone },
+        title: a.message || '',
+        onClick: (e) => {
+          if (a.asset_id && state.currentRun && findAssetSummary(state.currentRun, a.asset_id)) {
+            openInspector(a.asset_id, e.currentTarget);
+          }
+        }
+      }, [
+        h('span', { className: 'mono-code', text: severityShape(a.severity) + ' ' + a.rule_id + ' ·' }),
+        h('span', { text: formatBalanceAlertChipText(a, rep) })
       ]));
     }
 
     drawSankeyDiagram(rep);
+    drawBalanceGauges(rep);
   }
 
+  /* ---- BAGAN #7: Copper & Gold Sankey Flow ---- */
   function drawSankeyDiagram(rep) {
-    if (state.tab !== 'balance' || !rep) return;
-    const canvas = el.sankeyCanvas;
-    const { ctx, width, height } = setupHiDPICanvas(canvas);
+    if (state.tab !== 'balance' || !rep || !el.sankeyCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.sankeyCanvas);
     ctx.clearRect(0, 0, width, height);
 
-    const padX = 24;
-    const colW = Math.min(176, Math.max(118, (width - padX * 2) * 0.21));
-    const gap = Math.max(18, (width - padX * 2 - colW * 4) / 3);
-    const xs = [0, 1, 2, 3].map((i) => padX + i * (colW + gap));
+    const p = palette();
+    const padX = 12;
+    const usableW = Math.max(300, width - padX * 2);
+    const colW = Math.min(160, Math.max(94, usableW * 0.195));
+    const totalGap = Math.max(48, usableW - colW * 4);
+    const gap01 = Math.max(totalGap * 0.40, Math.min(80, totalGap * 0.46));
+    const gapRest = Math.max(14, (totalGap - gap01) / 2);
+    const xs = [
+      padX,
+      padX + colW + gap01,
+      padX + colW * 2 + gap01 + gapRest,
+      padX + colW * 3 + gap01 + gapRest * 2
+    ];
 
     const pitWmt = (rep.pit_dispatch_ore_kg || 0) / 1000;
     const beltWmt = (rep.crusher_belt_scale_ore_kg || 0) / 1000;
@@ -2593,63 +3903,54 @@
     const concCuT = (rep.concentrate_cu_mg || 0) / 1e9;
     const tailCuT = (rep.tailing_cu_mg || 0) / 1e9;
     const unaccCuT = Math.abs(rep.unaccounted_cu_mg || 0) / 1e9;
-    const smelterRecBps = (rep.smelter_recovery_bps !== undefined && rep.smelter_recovery_bps !== null ? rep.smelter_recovery_bps : 0);
+    const smelterRecBps = rep.smelter_recovery_bps || 0;
     const cathodeCuT = concCuT * (smelterRecBps / 10000);
     const feedAuKg = (rep.feed_au_ug || 0) / 1e9;
     const concAuKg = (rep.concentrate_au_ug || 0) / 1e9;
-
-    const copper = readCssVar('--copper', '#e58a47');
-    const gold = readCssVar('--gold', '#e6b84c');
-    const okCol = readCssVar('--ok', '#30c47a');
-    const critCol = readCssVar('--crit', '#ff5b57');
-    const infoCol = readCssVar('--info', '#5aa9ff');
-    const cardBg = readCssVar('--surface-elevated', 'rgba(28,36,49,0.9)');
-    const borderCol = readCssVar('--hairline-strong', 'rgba(255,255,255,0.18)');
-    const textPrim = readCssVar('--text-primary', '#f2f5f9');
-    const textMut = readCssVar('--text-muted', '#94a5ba');
+    const moistPct = beltWmt > 0 ? Math.max(0, (1 - feedDmt / beltWmt) * 100) : 0;
 
     const nodes = [
       {
-        id: 'pit', x: xs[0], y: 54, w: colW, h: 86, accent: infoCol,
-        title: 'Pit Dispatch (WMT)',
+        id: 'pit', x: xs[0], y: 66, w: colW, h: 82, accent: p.ink2,
+        title: '01 PIT WMT',
         line1: pitWmt.toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' t wet',
-        line2: 'Belt var ' + fmtPct(rep.haulage_variance_bps),
-        exact: 'Pit: ' + (rep.pit_dispatch_ore_kg || 0).toLocaleString('en-US') + ' kg WMT | Belt: ' + (rep.crusher_belt_scale_ore_kg || 0).toLocaleString('en-US') + ' kg WMT'
+        line2: 'Belt var ' + fmtPct(rep.haulage_variance_bps, 2),
+        exact: 'Pit: ' + (rep.pit_dispatch_ore_kg || 0).toLocaleString('en-US') + ' kg WMT | Belt: ' + (rep.crusher_belt_scale_ore_kg || 0).toLocaleString('en-US') + ' kg'
       },
       {
-        id: 'feed', x: xs[1], y: 54, w: colW, h: 86, accent: copper,
-        title: 'Dry Mill Feed (DMT)',
+        id: 'feed', x: xs[1], y: 66, w: colW, h: 82, accent: p.copper,
+        title: '02 MILL DMT',
         line1: feedDmt.toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' t dry',
-        line2: feedCuT.toFixed(1) + ' t Cu · ' + feedAuKg.toFixed(1) + ' kg Au',
-        exact: 'Exact Feed: ' + (rep.feed_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.feed_au_ug || 0).toLocaleString('en-US') + ' ug Au'
+        line2: feedCuT.toFixed(1) + 't Cu · ' + feedAuKg.toFixed(1) + 'kg Au',
+        exact: 'Feed: ' + (rep.feed_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.feed_au_ug || 0).toLocaleString('en-US') + ' ug Au'
       },
       {
-        id: 'conc', x: xs[2], y: 24, w: colW, h: 74, accent: okCol,
-        title: 'Cu-Au Concentrate',
-        line1: concCuT.toFixed(1) + ' t Cu (' + fmtPct(rep.cu_recovery_bps) + ')',
-        line2: concAuKg.toFixed(1) + ' kg Au (' + fmtPct(rep.au_recovery_bps) + ')',
-        exact: 'Exact Conc: ' + (rep.concentrate_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.concentrate_au_ug || 0).toLocaleString('en-US') + ' ug Au'
+        id: 'conc', x: xs[2], y: 18, w: colW, h: 74, accent: p.copper,
+        title: '03 CONCENTRATE',
+        line1: concCuT.toFixed(1) + 't Cu (' + fmtPct(rep.cu_recovery_bps, 1) + ')',
+        line2: concAuKg.toFixed(1) + 'kg Au (' + fmtPct(rep.au_recovery_bps, 1) + ')',
+        exact: 'Conc: ' + (rep.concentrate_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.concentrate_au_ug || 0).toLocaleString('en-US') + ' ug Au'
       },
       {
-        id: 'tail', x: xs[2], y: 114, w: colW, h: 68, accent: textMut,
-        title: 'Tailings Stream',
+        id: 'tail', x: xs[2], y: 108, w: colW, h: 68, accent: p.muted,
+        title: 'TAILINGS',
         line1: tailCuT.toFixed(1) + ' t Cu',
-        line2: ((rep.tailing_dry_kg || 0) / 1000).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' t solids',
-        exact: 'Exact Tailings: ' + (rep.tailing_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.tailing_au_ug || 0).toLocaleString('en-US') + ' ug Au'
+        line2: ((rep.tailing_dry_kg || 0) / 1000).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' t dry',
+        exact: 'Tailings: ' + (rep.tailing_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.tailing_au_ug || 0).toLocaleString('en-US') + ' ug Au'
       },
       {
-        id: 'gap', x: xs[2], y: 198, w: colW, h: 68, accent: rep.closure_error_bps > 250 ? critCol : okCol,
-        title: 'Unaccounted Gap',
-        line1: unaccCuT.toFixed(2) + ' t Cu (' + fmtPct(rep.closure_error_bps) + ')',
-        line2: rep.closure_error_bps > 250 ? 'Exceeds 2.50% limit' : 'Within 2.50% limit',
-        exact: 'Exact Unaccounted: ' + (rep.unaccounted_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.unaccounted_au_ug || 0).toLocaleString('en-US') + ' ug Au'
+        id: 'gap', x: xs[2], y: 192, w: colW, h: 68, accent: rep.closure_error_bps > 250 ? p.crit : p.ok,
+        title: 'UNACCOUNTED',
+        line1: unaccCuT.toFixed(2) + 't Cu (' + fmtPct(rep.closure_error_bps, 2) + ')',
+        line2: rep.closure_error_bps > 250 ? '> 2.50% limit' : 'Within 2.50%',
+        exact: 'Unaccounted: ' + (rep.unaccounted_cu_mg || 0).toLocaleString('en-US') + ' mg Cu | ' + (rep.unaccounted_au_ug || 0).toLocaleString('en-US') + ' ug Au'
       },
       {
-        id: 'smelt', x: xs[3], y: 42, w: colW, h: 98, accent: gold,
-        title: 'Smelter Cathode & Dore',
+        id: 'smelt', x: xs[3], y: 36, w: colW, h: 94, accent: p.gold,
+        title: '04 CATHODE & DORE',
         line1: cathodeCuT.toFixed(1) + ' t Cu Cathode',
-        line2: 'Smelter Rec ' + fmtPct(rep.smelter_recovery_bps),
-        exact: 'Smelter Cathode Cu Recovery: ' + fmtPct(rep.smelter_recovery_bps) + ' | Solids Gap: ' + fmtPct(rep.solids_closure_error_bps)
+        line2: 'Smelt ' + fmtPct(rep.smelter_recovery_bps, 1),
+        exact: 'Cathode Cu Rec: ' + fmtPct(rep.smelter_recovery_bps, 2) + ' | Solids Gap: ' + fmtPct(rep.solids_closure_error_bps, 2)
       }
     ];
     state.sankeyNodes = nodes;
@@ -2662,7 +3963,7 @@
       const cx = (x1 + x2) * 0.5;
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.34;
+      ctx.globalAlpha = 0.28;
       ctx.lineWidth = Math.max(4, thickness);
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -2671,48 +3972,194 @@
       ctx.restore();
     };
 
-    drawRibbon(nodes[0], nodes[1], copper, 28);
-    drawRibbon(nodes[1], nodes[2], okCol, Math.max(8, (rep.cu_recovery_bps / 10000) * 28));
-    drawRibbon(nodes[1], nodes[3], textMut, 10);
-    drawRibbon(nodes[1], nodes[4], rep.closure_error_bps > 250 ? critCol : okCol, Math.max(4, Math.min(18, rep.closure_error_bps / 25)));
-    drawRibbon(nodes[2], nodes[5], gold, 22);
+    drawRibbon(nodes[0], nodes[1], p.copper, 26);
+    drawRibbon(nodes[1], nodes[2], p.copper, Math.max(8, (rep.cu_recovery_bps / 10000) * 26));
+    drawRibbon(nodes[1], nodes[3], p.muted, 9);
+    drawRibbon(nodes[1], nodes[4], rep.closure_error_bps > 250 ? p.crit : p.ok, Math.max(3, Math.min(16, rep.closure_error_bps / 25)));
+    drawRibbon(nodes[2], nodes[5], p.gold, 20);
+
+    // Moisture deduction label cleanly positioned above the connecting band & node tops
+    const moistMidX = (nodes[0].x + nodes[0].w + nodes[1].x) * 0.5;
+    const moistLabelY = nodes[0].y - 12;
+    const bandTopY = nodes[0].y + nodes[0].h * 0.5 - 15;
+    ctx.save();
+    ctx.strokeStyle = p.hairlineStrong;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(moistMidX, moistLabelY + 4);
+    ctx.lineTo(moistMidX, bandTopY);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = p.muted;
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('-' + moistPct.toFixed(1) + '% H2O', moistMidX, moistLabelY);
 
     for (const n of nodes) {
       const hovered = state.sankeyHoverNode && state.sankeyHoverNode.id === n.id;
-      ctx.fillStyle = cardBg;
-      ctx.strokeStyle = hovered ? n.accent : borderCol;
-      ctx.lineWidth = hovered ? 2.2 : 1.2;
-      roundRectPath(ctx, n.x, n.y, n.w, n.h, 12);
+      ctx.fillStyle = p.surface;
+      ctx.strokeStyle = hovered ? n.accent : p.hairlineStrong;
+      ctx.lineWidth = hovered ? 1.8 : 1;
+      roundRectPath(ctx, n.x, n.y, n.w, n.h, 3);
       ctx.fill();
       ctx.stroke();
 
+      // Left vertical semantic bar
       ctx.fillStyle = n.accent;
-      roundRectPath(ctx, n.x + 1, n.y + 10, 3.5, n.h - 20, 2);
-      ctx.fill();
+      ctx.fillRect(n.x, n.y, 3, n.h);
 
-      ctx.fillStyle = textMut;
-      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(n.x + 6, n.y, n.w - 10, n.h);
+      ctx.clip();
+
+      ctx.fillStyle = p.muted;
+      ctx.font = '700 9px ui-monospace, monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(n.title, n.x + 12, n.y + 22);
+      ctx.fillText(n.title, n.x + 9, n.y + 18);
 
-      ctx.fillStyle = textPrim;
-      ctx.font = '700 13px system-ui, sans-serif';
-      ctx.fillText(n.line1, n.x + 12, n.y + 44);
+      ctx.fillStyle = p.ink;
+      ctx.font = (colW < 126 ? '700 10.5px ' : '700 12px ') + 'system-ui, -apple-system, sans-serif';
+      ctx.fillText(n.line1, n.x + 9, n.y + 39);
 
-      ctx.fillStyle = textMut;
-      ctx.font = '500 11px system-ui, sans-serif';
-      ctx.fillText(n.line2, n.x + 12, n.y + 62);
+      ctx.fillStyle = p.ink2;
+      ctx.font = (colW < 126 ? '600 9px ' : '600 10px ') + 'ui-monospace, monospace';
+      ctx.fillText(n.line2, n.x + 9, n.y + 56);
+      ctx.restore();
     }
   }
 
-  function roundRectPath(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  /* ---- BAGAN #8: Metallurgical Performance Bullet Gauges ---- */
+  function drawBalanceGauges(rep) {
+    if (state.tab !== 'balance' || !rep || !el.balanceGaugesCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.balanceGaugesCanvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    const cuRec = (rep.cu_recovery_bps || 0) / 100;
+    const auRec = rep.feed_au_ug > 0 ? (rep.au_recovery_bps || 0) / 100 : null;
+    const cuClose = (rep.closure_error_bps || 0) / 100;
+    const solids = (rep.solids_closure_error_bps || 0) / 100;
+    const smeltRec = (rep.smelter_recovery_bps || 0) / 100;
+    const fuelDrift = (rep.fuel_drift_bps || 0) / 100;
+
+    const gauges = [
+      {
+        label: 'Cu Recovery',
+        val: cuRec,
+        valText: cuRec.toFixed(2) + '%',
+        min: 70, max: 100, target: (rep.target_recovery_bps || 8800) / 100,
+        targetLabel: '88%',
+        ok: cuRec >= 85, warn: cuRec >= 84 && cuRec < 85,
+        color: p.copper
+      },
+      {
+        label: 'Au Recovery',
+        val: auRec,
+        valText: auRec !== null ? (auRec.toFixed(2) + '%') : 'N/A',
+        min: 50, max: 100, target: 80,
+        targetLabel: '80%',
+        ok: auRec === null || auRec >= 75, warn: auRec !== null && auRec >= 70 && auRec < 75,
+        color: p.gold
+      },
+      {
+        label: 'Cu Closure Gap',
+        val: cuClose,
+        valText: cuClose.toFixed(2) + '%',
+        min: 0, max: 6, target: 2.5,
+        targetLabel: '2.5%',
+        ok: cuClose <= 2.0, warn: cuClose > 2.0 && cuClose <= 2.5,
+        color: cuClose > 2.5 ? p.crit : p.ok
+      },
+      {
+        label: 'Solids Closure',
+        val: solids,
+        valText: solids.toFixed(2) + '%',
+        min: 0, max: 5, target: 2.0,
+        targetLabel: '2.0%',
+        ok: solids <= 1.5, warn: solids > 1.5 && solids <= 2.0,
+        color: solids > 2.0 ? p.crit : p.ok
+      },
+      {
+        label: 'Smelter Cathode',
+        val: smeltRec,
+        valText: smeltRec.toFixed(2) + '%',
+        min: 88, max: 100, target: 95.5,
+        targetLabel: '95.5%',
+        ok: smeltRec >= 96, warn: smeltRec >= 95.5 && smeltRec < 96,
+        color: smeltRec < 95.5 ? p.crit : p.gold
+      },
+      {
+        label: 'Fleet Fuel Drift',
+        val: Math.max(0, fuelDrift),
+        valText: (fuelDrift >= 0 ? '+' : '') + fuelDrift.toFixed(1) + '%',
+        min: 0, max: 30, target: 18,
+        targetLabel: '+18%',
+        ok: fuelDrift <= 12, warn: fuelDrift > 12 && fuelDrift <= 18,
+        color: fuelDrift > 18 ? p.crit : (fuelDrift > 12 ? p.warn : p.ok)
+      }
+    ];
+
+    const rowH = height / gauges.length;
+    const padX = 4;
+    const barW = Math.max(80, width - padX * 2);
+
+    gauges.forEach((g, idx) => {
+      const y = idx * rowH;
+      const toneCol = g.ok ? g.color : (g.warn ? p.warn : p.crit);
+
+      // Header row: metric label + bold readout + target tag
+      ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = p.ink;
+      ctx.textAlign = 'left';
+      ctx.fillText(g.label, padX, y + 15);
+
+      ctx.font = '700 11px ui-monospace, monospace';
+      ctx.fillStyle = g.val === null ? p.muted : (g.ok ? p.ink : toneCol);
+      ctx.textAlign = 'right';
+      ctx.fillText(g.valText + ' / ' + g.targetLabel, width - padX, y + 15);
+
+      // Bullet bar track with qualitative nominal/breach zone shading
+      const barY = y + 23;
+      const barH = 10;
+      const tFrac = Math.max(0, Math.min(1, (g.target - g.min) / (g.max - g.min)));
+      const tx = padX + tFrac * barW;
+      const higherIsBetter = g.label.includes('Recovery') || g.label.includes('Cathode');
+
+      ctx.fillStyle = p.recess;
+      ctx.fillRect(padX, barY, barW, barH);
+      ctx.fillStyle = p.critTint;
+      if (higherIsBetter) {
+        ctx.fillRect(padX, barY, tx - padX, barH);
+      } else {
+        ctx.fillRect(tx, barY, padX + barW - tx, barH);
+      }
+
+      if (g.val !== null) {
+        const frac = Math.max(0, Math.min(1, (g.val - g.min) / (g.max - g.min)));
+        ctx.fillStyle = toneCol;
+        ctx.fillRect(padX, barY + 2, Math.max(3, frac * barW), barH - 4);
+      }
+
+      // Target/limit vertical tick marker
+      ctx.strokeStyle = p.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, barY - 2);
+      ctx.lineTo(tx, barY + barH + 2);
+      ctx.stroke();
+
+      if (idx < gauges.length - 1) {
+        ctx.strokeStyle = p.hairline;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(0, y + rowH);
+        ctx.lineTo(width, y + rowH);
+        ctx.stroke();
+      }
+    });
   }
 
   async function callWhatIfAPI(saveSnapshot) {
@@ -2730,49 +4177,189 @@
         })
       });
       const msg = (res.verdict && res.verdict.headline ? res.verdict.headline : 'Exact integer balance verified.') +
-        (res.saved_run_id ? (' Saved as ' + res.saved_run_id + '.') : '');
+        (res.saved_run_id ? (' · Saved ' + res.saved_run_id) : '');
       renderBalanceFromWhatIf(res.report, res.estimated_impact_usd, msg);
-      toast(saveSnapshot ? ('Saved What-If snapshot: ' + res.saved_run_id) : 'Verified exact Go math/big integer reconciliation.', 'ok');
+      toast(saveSnapshot ? ('Saved snapshot ' + res.saved_run_id) : 'Verified exact Go math/big balance.', 'ok');
       if (saveSnapshot && res.saved_run_id) {
         await refreshRunsList(res.saved_run_id);
       }
     } catch (err) {
-      toast('What-If verification failed: ' + err.message, 'crit');
+      toast('What-If failed: ' + err.message, 'crit');
     } finally {
       btn.disabled = false;
     }
   }
 
-  /* ==================== WORKSPACE 4: COMPARE & AUDIT ==================== */
+  /* ==================== WORKSPACE 4: AUDIT & COMPARE (BAGAN #9) ==================== */
 
   async function runDiffComparison() {
     if (!state.diffBaseId || !state.diffCandId) return;
+    const seq = ++state.diffSeq;
     try {
-      const diff = await apiFetch('/api/diff?base=' + encodeURIComponent(state.diffBaseId) + '&cand=' + encodeURIComponent(state.diffCandId));
+      const [diff, baseRun, candRun] = await Promise.all([
+        apiFetch('/api/diff?base=' + encodeURIComponent(state.diffBaseId) + '&cand=' + encodeURIComponent(state.diffCandId)),
+        apiFetch('/api/runs/' + encodeURIComponent(state.diffBaseId)).catch(() => null),
+        apiFetch('/api/runs/' + encodeURIComponent(state.diffCandId)).catch(() => null)
+      ]);
+      if (seq !== state.diffSeq) return;
+
+      const baseAuBps = baseRun && baseRun.reconciliation && baseRun.reconciliation.feed_au_ug > 0
+        ? baseRun.reconciliation.au_recovery_bps : null;
+      const candAuBps = candRun && candRun.reconciliation && candRun.reconciliation.feed_au_ug > 0
+        ? candRun.reconciliation.au_recovery_bps : null;
+      const auDeltaBps = (baseAuBps !== null && candAuBps !== null) ? (candAuBps - baseAuBps) : null;
+
+      state.lastDiffPayload = { diff, auDeltaBps };
+
       el.diffVerdictBanner.dataset.tone = diff.regressed ? 'crit' : 'ok';
       el.diffVerdictBanner.textContent = diff.regressed
-        ? ('Regression Detected — ' + (diff.regression_reasons || ['Candidate shift degraded relative to baseline.']).join(' · '))
-        : 'No Regression Detected — Candidate shift matched or improved over baseline.';
+        ? ('\u25A0 REGRESSION · ' + (diff.regression_reasons && diff.regression_reasons[0] ? diff.regression_reasons[0] : 'Degraded'))
+        : '\u25CF NO REGRESSION';
 
-      el.diffScoreDelta.textContent = (diff.score_delta > 0 ? '+' : '') + diff.score_delta + ' pts';
-      el.diffScoreDelta.dataset.tone = diff.score_delta < 0 ? 'crit' : (diff.score_delta > 0 ? 'ok' : '');
-      el.diffScoreSub.textContent = diff.baseline_score + '/100 -> ' + diff.candidate_score + '/100';
-
-      el.diffCritDelta.textContent = (diff.critical_delta > 0 ? '+' : '') + diff.critical_delta;
-      el.diffCritDelta.dataset.tone = diff.critical_delta > 0 ? 'crit' : (diff.critical_delta < 0 ? 'ok' : '');
-
-      el.diffRecDelta.textContent = (diff.recovery_delta_bps > 0 ? '+' : '') + fmtPct(diff.recovery_delta_bps);
-      el.diffRecDelta.dataset.tone = diff.recovery_delta_bps < 0 ? 'warn' : (diff.recovery_delta_bps > 0 ? 'ok' : '');
-
-      el.diffCloseDelta.textContent = (diff.closure_delta_bps > 0 ? '+' : '') + fmtPct(diff.closure_delta_bps);
-      el.diffCloseDelta.dataset.tone = diff.closure_delta_bps > 0 ? 'crit' : (diff.closure_delta_bps < 0 ? 'ok' : '');
-
-      renderDiffIssueList(el.diffNewList, diff.new_alerts || [], 'No new alerts introduced in candidate shift.', state.diffCandId);
-      renderDiffIssueList(el.diffResolvedList, diff.resolved_alerts || [], 'No baseline alerts resolved in candidate shift.', state.diffBaseId);
+      drawDiffChart(state.lastDiffPayload);
+      renderDiffIssueList(el.diffNewList, diff.new_alerts || [], 'No new alerts.', state.diffCandId);
+      renderDiffIssueList(el.diffResolvedList, diff.resolved_alerts || [], 'None resolved.', state.diffBaseId);
     } catch (err) {
       el.diffVerdictBanner.dataset.tone = 'crit';
-      el.diffVerdictBanner.textContent = 'Comparison failed: ' + err.message;
+      el.diffVerdictBanner.textContent = 'Diff failed: ' + err.message;
     }
+  }
+
+  /* ---- BAGAN #9: Shift Regression Diverging Bar Chart ---- */
+  function drawDiffChart(payload) {
+    if (state.tab !== 'audit' || !el.diffChartCanvas) return;
+    const { ctx, width, height } = setupHiDPICanvas(el.diffChartCanvas);
+    ctx.clearRect(0, 0, width, height);
+
+    const p = palette();
+    if (!payload || !payload.diff) {
+      ctx.fillStyle = p.muted;
+      ctx.font = '500 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Select two shifts to compare deltas.', width / 2, height / 2);
+      return;
+    }
+
+    const diff = payload.diff;
+    const auDeltaPct = payload.auDeltaBps !== null ? (payload.auDeltaBps / 100) : 0;
+    const recDeltaPct = (diff.recovery_delta_bps || 0) / 100;
+    const closeDeltaPct = (diff.closure_delta_bps || 0) / 100;
+
+    // Each metric maps to signed improvement score in [-1, 1] (right = improved/green, left = degraded/red)
+    const items = [
+      {
+        label: 'Health Score',
+        deltaText: (diff.score_delta > 0 ? '+' : '') + diff.score_delta + ' pts',
+        subText: diff.baseline_score + ' -> ' + diff.candidate_score,
+        norm: Math.max(-1, Math.min(1, diff.score_delta / 50)),
+        rawSign: diff.score_delta
+      },
+      {
+        label: 'Cu Recovery',
+        deltaText: (recDeltaPct > 0 ? '+' : '') + recDeltaPct.toFixed(2) + '%',
+        subText: 'concentrator',
+        norm: Math.max(-1, Math.min(1, recDeltaPct / 10)),
+        rawSign: recDeltaPct
+      },
+      {
+        label: 'Au Recovery',
+        deltaText: payload.auDeltaBps !== null ? ((auDeltaPct > 0 ? '+' : '') + auDeltaPct.toFixed(2) + '%') : 'N/A',
+        subText: 'gold circuit',
+        norm: payload.auDeltaBps !== null ? Math.max(-1, Math.min(1, auDeltaPct / 10)) : 0,
+        rawSign: payload.auDeltaBps !== null ? auDeltaPct : 0
+      },
+      {
+        label: 'Closure Gap',
+        deltaText: (closeDeltaPct > 0 ? '+' : '') + closeDeltaPct.toFixed(2) + '%',
+        subText: 'lower is better',
+        norm: Math.max(-1, Math.min(1, -closeDeltaPct / 5)),
+        rawSign: -closeDeltaPct
+      },
+      {
+        label: 'Critical Alerts',
+        deltaText: (diff.critical_delta > 0 ? '+' : '') + diff.critical_delta,
+        subText: 'fewer is better',
+        norm: Math.max(-1, Math.min(1, -diff.critical_delta / 5)),
+        rawSign: -diff.critical_delta
+      }
+    ];
+
+    const padT = 22;
+    const padB = 8;
+    const labelW = Math.min(132, Math.max(96, width * 0.22));
+    const rightW = Math.min(110, Math.max(82, width * 0.18));
+    const plotX = labelW + 8;
+    const plotW = Math.max(80, width - labelW - rightW - 16);
+    const zeroX = plotX + plotW * 0.5;
+    const halfW = plotW * 0.46;
+    const rowH = (height - padT - padB) / items.length;
+
+    // Axis headers
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    ctx.fillStyle = p.crit;
+    ctx.textAlign = 'left';
+    ctx.fillText('\u2190 DEGRADED', plotX, 13);
+    ctx.fillStyle = p.muted;
+    ctx.textAlign = 'center';
+    ctx.fillText('0', zeroX, 13);
+    ctx.fillStyle = p.ok;
+    ctx.textAlign = 'right';
+    ctx.fillText('IMPROVED \u2192', plotX + plotW, 13);
+
+    // Center zero axis
+    ctx.strokeStyle = p.hairlineStrong;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(zeroX, padT - 3);
+    ctx.lineTo(zeroX, height - padB);
+    ctx.stroke();
+
+    items.forEach((it, idx) => {
+      const y = padT + idx * rowH;
+      const midY = y + rowH * 0.5;
+      const barH = 12;
+
+      // Label + baseline->candidate micro-context
+      ctx.fillStyle = p.ink;
+      ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(it.label, 4, midY - 1);
+
+      ctx.fillStyle = p.muted;
+      ctx.font = '500 9px ui-monospace, monospace';
+      ctx.fillText(it.subText, 4, midY + 10);
+
+      // Neutral background rail
+      ctx.fillStyle = p.surface;
+      ctx.fillRect(plotX, midY - barH * 0.5, plotW, barH);
+
+      // Diverging bar
+      const col = it.rawSign < -0.0001 ? p.crit : (it.rawSign > 0.0001 ? p.ok : p.muted);
+      if (Math.abs(it.norm) > 0.01) {
+        const bw = Math.max(4, Math.abs(it.norm) * halfW);
+        const bx = it.norm >= 0 ? zeroX : zeroX - bw;
+        ctx.fillStyle = col;
+        ctx.fillRect(bx, midY - barH * 0.5 + 1.5, bw, barH - 3);
+      } else {
+        ctx.fillStyle = p.muted;
+        ctx.fillRect(zeroX - 1.5, midY - 4, 3, 8);
+      }
+
+      // Delta readout right column
+      ctx.fillStyle = col;
+      ctx.font = '700 11px ui-monospace, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(it.deltaText, width - 4, midY + 4);
+
+      if (idx < items.length - 1) {
+        ctx.strokeStyle = p.hairline;
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(0, y + rowH);
+        ctx.lineTo(width, y + rowH);
+        ctx.stroke();
+      }
+    });
   }
 
   function renderDiffIssueList(container, list, emptyMsg, targetRunId) {
@@ -2794,26 +4381,56 @@
             if (state.currentRun && findAssetSummary(state.currentRun, a.asset_id)) {
               openInspector(a.asset_id, btn);
             } else {
-              toast('No per-unit telemetry curve available for ' + a.asset_id + ' in this shift.', 'info');
+              toast('No unit curve for ' + a.asset_id + ' in this shift.', 'info');
             }
           } catch (err) {
-            toast('Failed to load shift ' + targetRunId + ': ' + err.message, 'crit');
+            toast('Load failed: ' + err.message, 'crit');
           }
         }
       }, [
         h('span', null, [
-          h('strong', { text: a.rule_id + ' · ' + a.asset_id }),
-          ' — ' + a.rule_title
+          h('strong', { className: 'mono-code', text: a.rule_id + ' · ' + a.asset_id }),
+          ' ' + a.rule_title
         ]),
-        h('span', { className: 'status-pill', dataset: { tone: severityTone(a.severity) }, text: a.severity })
+        h('span', { className: 'status-tag', dataset: { tone: severityTone(a.severity) }, text: a.severity })
       ]));
     }
+  }
+
+  function formatAuditDetailCompact(rawDetail) {
+    const raw = String(rawDetail || '').trim();
+    if (!raw) return '--';
+    const ruleMatch = raw.match(/\brule=([^\s]+)/);
+    const assetMatch = raw.match(/\basset=([^\s]+)/);
+    const prioMatch = raw.match(/\bpriority=(\d+)/);
+    if (ruleMatch || assetMatch) {
+      return [
+        ruleMatch ? ruleMatch[1] : '',
+        assetMatch ? assetMatch[1] : '',
+        prioMatch ? ('P' + prioMatch[1]) : ''
+      ].filter(Boolean).join(' · ');
+    }
+    const transMatch = raw.match(/\btransition=([^\s]+)/);
+    if (transMatch) {
+      const erpMatch = raw.match(/\berp_id=([^\s]+)/);
+      const roleMatch = raw.match(/\brole=([^=]+?)(?=\s+(?:erp_id|note)=|$)/);
+      const noteMatch = raw.match(/\bnote=(.+)$/);
+      const parts = [transMatch[1].replace('->', ' \u2192 ')];
+      if (erpMatch) parts.push(erpMatch[1]);
+      if (roleMatch) parts.push(roleMatch[1].trim());
+      if (noteMatch) {
+        const n = noteMatch[1].trim();
+        parts.push(n.length > 42 ? (n.slice(0, 41) + '\u2026') : n);
+      }
+      return parts.join(' · ');
+    }
+    return raw.length > 64 ? (raw.slice(0, 63) + '\u2026') : raw;
   }
 
   function renderAuditSection(run) {
     const entries = Array.isArray(run.audit_log) ? run.audit_log : [];
     const valid = Boolean(run.audit_chain_valid);
-    el.auditChainPill.textContent = valid ? ('CHAIN VALID · ' + entries.length + ' LINKS') : 'CHAIN BROKEN';
+    el.auditChainPill.textContent = valid ? ('\u25CF VALID · ' + entries.length) : '\u25A0 BROKEN';
     el.auditChainPill.dataset.tone = valid ? 'ok' : 'crit';
 
     renderAuditChainVisual(entries, state.tamperedSeq);
@@ -2821,26 +4438,26 @@
     clearEl(el.auditTableBody);
     if (entries.length === 0) {
       el.auditTableBody.appendChild(h('tr', null, [
-        h('td', { colspan: '7', text: 'No maintenance governance events recorded on this shift.' })
+        h('td', { colspan: '7', text: 'No governance events recorded.' })
       ]));
       return;
     }
     for (const e of entries) {
-      const shortHash = (e.hash || '').slice(0, 14) + '...';
+      const shortHash = (e.hash || '').slice(0, 12) + '...';
       el.auditTableBody.appendChild(h('tr', null, [
-        h('td', { text: '#' + e.seq }),
-        h('td', { text: fmtTimeUTC(e.timestamp) }),
+        h('td', { className: 'mono-code', text: '#' + e.seq }),
+        h('td', { className: 'mono-code', text: fmtTimeUTC(e.timestamp) }),
         h('td', { text: e.actor }),
-        h('td', { text: e.action }),
+        h('td', { className: 'mono-code', text: e.action }),
         h('td', { className: 'mono-code', text: e.target_id }),
-        h('td', { text: e.detail }),
+        h('td', { className: 'mono-code', text: formatAuditDetailCompact(e.detail), title: e.detail || '' }),
         h('td', null, [
           h('button', {
             type: 'button',
-            className: 'btn btn-subtle btn-sm mono-code',
-            title: 'Copy full SHA-256 hash',
+            className: 'btn btn-ghost btn-xs mono-code',
+            title: 'Copy full SHA-256 digest',
             text: shortHash,
-            onClick: () => copyToClipboard(e.hash, 'Copied SHA-256 digest for #' + e.seq)
+            onClick: () => copyToClipboard(e.hash, 'Copied SHA-256 #' + e.seq)
           })
         ])
       ]));
@@ -2849,19 +4466,19 @@
 
   function renderAuditChainVisual(entries, brokenFromSeq) {
     clearEl(el.auditChainVisual);
-    el.auditChainVisual.appendChild(h('div', { className: 'chain-node', dataset: { tone: 'genesis' } }, [
-      h('span', { text: 'GENESIS' }),
-      h('span', { className: 'mono-code', text: 'Anchor' })
+    el.auditChainVisual.appendChild(h('div', { className: 'chain-node' }, [
+      h('strong', { text: 'GENESIS' }),
+      h('span', { text: 'Anchor' })
     ]));
     for (const e of entries) {
-      el.auditChainVisual.appendChild(h('span', { className: 'chain-arrow', text: '->' }));
+      el.auditChainVisual.appendChild(h('span', { className: 'chain-arrow', text: '\u2192' }));
       const broken = brokenFromSeq > 0 && e.seq >= brokenFromSeq;
       el.auditChainVisual.appendChild(h('div', {
         className: 'chain-node',
         dataset: { tone: broken ? 'broken' : 'ok' }
       }, [
-        h('span', { text: '#' + e.seq + ' ' + e.action + (broken ? ' [X]' : ' [OK]') }),
-        h('span', { className: 'mono-code', text: (e.hash || '').slice(0, 10) })
+        h('strong', { text: '#' + e.seq + ' ' + e.action + (broken ? ' \u2717' : ' \u2713') }),
+        h('span', { text: (e.hash || '').slice(0, 10) })
       ]));
     }
   }
@@ -2874,20 +4491,19 @@
       return (r.id + ' ' + r.title + ' ' + r.category + ' ' + r.description + ' ' + (r.sap_damage_code || '')).toLowerCase().includes(q);
     });
     if (list.length === 0) {
-      container.appendChild(h('div', { className: 'empty-state', text: 'No rules match your search.' }));
+      container.appendChild(h('div', { className: 'empty-state', text: 'No rules match filter.' }));
       return;
     }
     for (const r of list) {
       container.appendChild(h('div', { className: 'rule-card' }, [
         h('div', { className: 'rule-card-head' }, [
           h('strong', { className: 'rule-card-title', text: r.id + ' · ' + r.title }),
-          h('span', { className: 'status-pill', dataset: { tone: severityTone(r.severity) }, text: r.severity })
+          h('span', { className: 'status-tag', dataset: { tone: severityTone(r.severity) }, text: severityShape(r.severity) + ' ' + r.severity })
         ]),
         h('p', { className: 'rule-card-desc', text: r.description }),
         h('div', {
           className: 'rule-card-meta',
-          text: 'SAP PM: ' + (r.sap_notif_type || 'N/A') + ' / ' + (r.sap_damage_code || 'N/A') +
-            (r.generates_work_order ? ' · Auto-drafts ticket' : ' · Alert only')
+          text: (r.sap_notif_type || 'N/A') + ' / ' + (r.sap_damage_code || 'N/A') + (r.generates_work_order ? ' · Auto-WO' : ' · Alert')
         })
       ]));
     }
@@ -2901,7 +4517,7 @@
         return;
       }
     } catch (_err) {
-      // fallback below
+      // fallback
     }
     toast('Hash: ' + text, 'info');
   }
@@ -2909,13 +4525,25 @@
   /* ==================== REDRAW & EVENTS ==================== */
 
   function redrawVisibleCanvases() {
-    if (state.tab === 'overview') drawFlowConduit();
+    if (state.tab === 'overview') {
+      if (state.currentRun) {
+        drawHealthGauge(state.currentRun);
+        drawSeverityBar(state.currentRun);
+      }
+      drawFlowConduit();
+      drawAllSparklines();
+      drawBulletChart();
+    }
     if (state.tab === 'live') {
       drawLiveOscilloscope();
       drawScrubber();
     }
     if (state.tab === 'balance' && state.sankeyLastReport) {
       drawSankeyDiagram(state.sankeyLastReport);
+      drawBalanceGauges(state.sankeyLastReport);
+    }
+    if (state.tab === 'audit' && state.lastDiffPayload) {
+      drawDiffChart(state.lastDiffPayload);
     }
     if (state.inspectorOpen) drawInspectorChart();
   }
@@ -2941,7 +4569,7 @@
   }
 
   function wireEventListeners() {
-    // Segmented Workspace Nav + WAI-ARIA Arrow Keys
+    // Workspace Nav + WAI-ARIA Arrow Keys
     el.tabButtons.forEach((btn, idx) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
       btn.addEventListener('keydown', (e) => {
@@ -2965,7 +4593,7 @@
       const target = state.currentRunId;
       try {
         await apiFetch('/api/runs/' + encodeURIComponent(target), { method: 'DELETE' });
-        toast('Deleted shift snapshot ' + target, 'ok');
+        toast('Deleted shift ' + target, 'ok');
         await refreshRunsList('');
       } catch (err) {
         toast('Delete failed: ' + err.message, 'crit');
@@ -2977,12 +4605,12 @@
       if (state.currentRun) renderDecisionQueue(state.currentRun);
       if (state.inspectorOpen && state.inspectorAssetId) renderInspectorContent(state.inspectorAssetId);
       const p = currentPersona();
-      toast('Switched operator role to ' + p.name + ' (' + p.roleLabel + ')', 'info');
+      toast('Role: ' + p.fullName + ' (' + p.roleLabel + ')', 'info');
     });
 
     el.btnTheme.addEventListener('click', () => {
-      const isLight = document.documentElement.dataset.theme === 'light';
-      applyTheme(isLight ? 'dark' : 'light');
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      applyTheme(isDark ? 'light' : 'dark');
     });
 
     el.btnOpenRules.addEventListener('click', (e) => openRulesModal(e.currentTarget));
@@ -2998,24 +4626,17 @@
     el.modalRulesSearch.addEventListener('input', () => renderRuleCards(el.modalRulesList, el.modalRulesSearch.value));
     el.inlineRulesSearch.addEventListener('input', () => renderRuleCards(el.inlineRulesList, el.inlineRulesSearch.value));
 
-    // Overview CTAs & Filters
-    el.ctaReviewActions.addEventListener('click', () => {
-      el.decisionSection.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-    });
-    el.ctaWatchLive.addEventListener('click', async () => {
+    // Overview actions & filters
+    el.ctaWatchLive.addEventListener('click', () => {
       switchTab('live');
       if (!state.liveState || !state.liveState.live_sim_running) {
         el.btnLiveToggle.click();
       }
     });
-    el.btnToggleGlossary.addEventListener('click', () => {
-      const open = el.glossaryStrip.classList.toggle('hidden') === false;
-      el.btnToggleGlossary.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-    el.subSegButtons.forEach((btn, idx) => {
+    el.subTabs.forEach((btn, idx) => {
       btn.addEventListener('click', () => {
         state.decisionView = btn.dataset.view;
-        el.subSegButtons.forEach((b) => {
+        el.subTabs.forEach((b) => {
           const active = b === btn;
           b.classList.toggle('is-active', active);
           b.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -3026,7 +4647,7 @@
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
           e.preventDefault();
           const dir = e.key === 'ArrowRight' ? 1 : -1;
-          const next = el.subSegButtons[(idx + dir + el.subSegButtons.length) % el.subSegButtons.length];
+          const next = el.subTabs[(idx + dir + el.subTabs.length) % el.subTabs.length];
           next.focus();
           next.click();
         }
@@ -3055,7 +4676,7 @@
           body: JSON.stringify(body)
         });
         applyLiveState(st);
-        toast(running ? 'Stopped live mine simulation.' : 'Started live mine simulation.', 'ok');
+        toast(running ? 'Stopped live stream.' : 'Live stream started.', 'ok');
       } catch (err) {
         toast('Live sim error: ' + err.message, 'crit');
       } finally {
@@ -3072,7 +4693,7 @@
           body: JSON.stringify({ action: 'inject_fault', fault: el.liveFaultSelect.value })
         });
         applyLiveState(st);
-        toast('Injected real fault frame: ' + el.liveFaultSelect.value, 'warn');
+        toast('Injected ' + el.liveFaultSelect.value, 'warn');
         await syncRunsSelectorOnly();
       } catch (err) {
         toast('Fault inject failed: ' + err.message, 'crit');
@@ -3107,7 +4728,7 @@
           body: JSON.stringify({ action: 'lte_cut', enabled: nextCut })
         });
         applyLiveState(res.state);
-        toast(nextCut ? 'Pit LTE Link CUT — edge frames now buffering in local WAL.' : 'Pit LTE Link RESTORED.', nextCut ? 'warn' : 'ok');
+        toast(nextCut ? 'Pit LTE cut — buffering in WAL.' : 'Pit LTE restored.', nextCut ? 'warn' : 'ok');
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -3121,7 +4742,7 @@
           body: JSON.stringify({ action: 'flush_edge' })
         });
         applyLiveState(res.state);
-        toast('Flushed edge WAL buffer with idempotent deduplication.', 'ok');
+        toast('Edge WAL flushed with idempotent dedup.', 'ok');
         await syncRunsSelectorOnly();
       } catch (err) {
         toast(err.message, 'crit');
@@ -3136,7 +4757,7 @@
           body: JSON.stringify({ action: 'send_burst', scenario: el.liveSimScenario.value, seed: state.burstSeed++ })
         });
         applyLiveState(res.state);
-        toast('Sent 5-tick live burst through WAL gateway.', 'ok');
+        toast('Sent 5-tick live burst.', 'ok');
         await syncRunsSelectorOnly();
       } catch (err) {
         toast(err.message, 'crit');
@@ -3152,14 +4773,14 @@
         });
         applyLiveState(res.state);
         if (res.torn_wal) {
+          el.chaosWalLed.dataset.tone = 'ok';
           el.chaosWalBadge.textContent = 'RECOVERED';
           el.chaosWalBadge.dataset.tone = 'ok';
-          el.chaosWalResult.textContent = 'Truncated ' + res.torn_wal.corrupt_truncated + ' corrupt tail (' +
-            res.torn_wal.bytes_before + ' B -> ' + res.torn_wal.bytes_after + ' B); ' +
-            res.torn_wal.frames_recovered + ' frames recovered intact.';
-          el.chaosWalResult.classList.remove('hidden');
+          el.chaosWalResult.textContent = 'Truncated ' + res.torn_wal.corrupt_truncated + ' tail (' +
+            res.torn_wal.bytes_before + 'B -> ' + res.torn_wal.bytes_after + 'B) · ' +
+            res.torn_wal.frames_recovered + ' intact';
         }
-        toast('Torn WAL tail truncated cleanly with 0 lost frames.', 'ok');
+        toast('Torn WAL tail truncated cleanly.', 'ok');
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -3174,7 +4795,7 @@
           body: JSON.stringify({ action: 'sap_outage', enabled: nextOutage })
         });
         applyLiveState(res.state);
-        toast(nextOutage ? 'Mock SAP S/4HANA now returning 503 — test Dispatch & DLQ!' : 'Mock SAP S/4HANA restored — ready to Replay DLQ.', nextOutage ? 'warn' : 'ok');
+        toast(nextOutage ? 'Mock SAP returning 503.' : 'Mock SAP restored.', nextOutage ? 'warn' : 'ok');
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -3218,7 +4839,7 @@
             simulate_torn_wal: Boolean(el.genTornWal.checked)
           })
         });
-        toast('Generated shift ' + run.run_id + ' (' + run.health_score + '/100)', 'ok');
+        toast('Generated ' + run.run_id + ' (' + run.health_score + '/100)', 'ok');
         await refreshRunsList(run.run_id);
         switchTab('overview');
       } catch (err) {
@@ -3253,11 +4874,9 @@
         renderBalanceFromWhatIf(
           state.currentRun.reconciliation || undefined,
           state.currentRun.reconciliation && state.currentRun.verdict ? state.currentRun.verdict.estimated_impact_usd : undefined,
-          state.currentRun.reconciliation
-            ? 'Showing exact shift mass balance from Go math/big engine. Drag sliders to explore What-If scenarios.'
-            : 'No shift assay attached — exploring interactive What-If sandbox.'
+          state.currentRun.reconciliation ? 'Exact shift mass balance (Go int64)' : 'No shift assay · What-If sandbox'
         );
-        toast('Reset sliders to active shift values.', 'info');
+        toast('Reset to shift values.', 'info');
       }
     });
     el.btnWhatifVerify.addEventListener('click', () => callWhatIfAPI(false));
@@ -3270,15 +4889,13 @@
       const hit = state.sankeyNodes.find((n) => px >= n.x && px <= n.x + n.w && py >= n.y && py <= n.y + n.h) || null;
       if (hit !== state.sankeyHoverNode) {
         state.sankeyHoverNode = hit;
-        el.sankeyHoverReadout.textContent = hit
-          ? hit.exact
-          : 'Hover over any stream node to inspect exact integer mg Cu / ug Au precision.';
+        el.sankeyHoverReadout.textContent = hit ? hit.exact : 'Hover node for exact mg Cu / ug Au';
         drawSankeyDiagram(state.sankeyLastReport);
       }
     });
     el.sankeyCanvas.addEventListener('pointerleave', () => {
       state.sankeyHoverNode = null;
-      el.sankeyHoverReadout.textContent = 'Hover over any stream node to inspect exact integer mg Cu / ug Au precision.';
+      el.sankeyHoverReadout.textContent = 'Hover node for exact mg Cu / ug Au';
       drawSankeyDiagram(state.sankeyLastReport);
     });
 
@@ -3307,11 +4924,11 @@
         state.tamperedSeq = 0;
         el.tamperResultBanner.dataset.tone = res.valid ? 'ok' : 'crit';
         el.tamperResultBanner.textContent = res.valid
-          ? ('Live disk verification PASSED across all ' + res.entries + ' SHA-256 audit entries.')
-          : ('Verification FAILED: ' + res.error);
+          ? ('PASSED · Verified all ' + res.entries + ' SHA-256 chain entries live from disk.')
+          : ('FAILED · ' + res.error);
         el.tamperResultBanner.classList.remove('hidden');
         if (state.currentRun) renderAuditChainVisual(state.currentRun.audit_log || [], 0);
-        toast(res.valid ? 'Audit chain verified live from disk.' : 'Audit chain mismatch detected!', res.valid ? 'ok' : 'crit');
+        toast(res.valid ? 'Audit chain verified.' : 'Audit chain broken!', res.valid ? 'ok' : 'crit');
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -3328,8 +4945,8 @@
         state.tamperedSeq = res.detected_broken ? (res.tampered_seq || 1) : 0;
         el.tamperResultBanner.dataset.tone = res.detected_broken ? 'crit' : 'ok';
         el.tamperResultBanner.textContent = res.detected_broken
-          ? ('Tamper Proof Caught! Mutating entry #' + res.tampered_seq + ' in memory broke SHA-256 verification (' + res.verification_err + '). Original disk audit chain remains intact and valid: ' + res.original_valid + '.')
-          : 'No audit entries exist on this shift yet. Approve a work order first to test tamper detection.';
+          ? ('Tamper Caught · Mutating #' + res.tampered_seq + ' broke SHA-256 (' + res.verification_err + '). Disk chain intact: ' + res.original_valid + '.')
+          : 'No audit entries yet — approve a work order first.';
         el.tamperResultBanner.classList.remove('hidden');
         if (state.currentRun) renderAuditChainVisual(state.currentRun.audit_log || [], state.tamperedSeq);
       } catch (err) {
@@ -3349,7 +4966,26 @@
       }
     });
 
-    window.addEventListener('resize', () => redrawVisibleCanvases());
+    window.addEventListener('resize', () => {
+      if (state.resizeTimer) clearTimeout(state.resizeTimer);
+      state.resizeTimer = window.setTimeout(() => {
+        state.resizeTimer = 0;
+        redrawVisibleCanvases();
+      }, 60);
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => {
+        if (state.resizeTimer) clearTimeout(state.resizeTimer);
+        state.resizeTimer = window.setTimeout(() => {
+          state.resizeTimer = 0;
+          redrawVisibleCanvases();
+        }, 40);
+      });
+      const mainShell = document.querySelector('.workspace-shell');
+      if (mainShell) ro.observe(mainShell);
+    }
+
     window.addEventListener('beforeunload', () => {
       if (state.liveSource) state.liveSource.close();
       stopShiftReplay();
@@ -3357,6 +4993,7 @@
       if (state.syncRunsTimer) clearTimeout(state.syncRunsTimer);
       if (state.softRefreshTimer) clearTimeout(state.softRefreshTimer);
       if (state.liveStateTimer) clearTimeout(state.liveStateTimer);
+      if (state.resizeTimer) clearTimeout(state.resizeTimer);
     });
   }
 
@@ -3365,9 +5002,11 @@
   async function init() {
     initTheme();
     wireEventListeners();
+    setupBulletChartInteraction();
     setupInspectorDrag();
     setupInspectorChartHover();
     setupScrubberDrag();
+    renderLiveFeed();
 
     const hash = readHashParams();
     try {

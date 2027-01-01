@@ -12,74 +12,67 @@
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
-            <polygon points="14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5" stroke="currentColor" stroke-width="1.8" fill="currentColor" fill-opacity="0.14"/>
-            <polygon points="14,7 20.5,10.8 20.5,17.2 14,21 7.5,17.2 7.5,10.8" fill="currentColor" fill-opacity="0.88"/>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <polygon points="12,1.5 21,6.75 21,17.25 12,22.5 3,17.25 3,6.75" stroke="currentColor" stroke-width="1.8"/>
+            <polygon points="12,6.5 16.8,9.25 16.8,14.75 12,17.5 7.2,14.75 7.2,9.25" fill="currentColor"/>
           </svg>
         </span>
-        <div class="brand-copy">
-          <span class="brand-title">Bijih</span>
-          <span class="brand-sub">Mining &amp; Smelter Operations</span>
-        </div>
+        <span class="brand-title">Bijih</span>
       </div>
 
-      <nav class="segmented-nav" role="tablist" aria-label="Operations Workspaces">
-        <button id="tab-overview" class="seg-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+      <nav class="nav-tabs" role="tablist" aria-label="Operations Workspaces">
+        <button id="tab-overview" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
           <span>Overview</span>
-          <span id="badge-overview" class="nav-pill hidden">0</span>
+          <span id="badge-overview" class="nav-count hidden">0</span>
         </button>
-        <button id="tab-live" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-live" data-tab="live">
-          <span id="live-nav-dot" class="live-dot" aria-hidden="true"></span>
+        <button id="tab-live" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-live" data-tab="live">
+          <span id="live-nav-dot" class="status-led" aria-hidden="true"></span>
           <span>Live Lab</span>
         </button>
-        <button id="tab-balance" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-balance" data-tab="balance">
+        <button id="tab-balance" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-balance" data-tab="balance">
           <span>Metal Balance</span>
-          <span id="badge-balance" class="nav-pill hidden">!</span>
+          <span id="badge-balance" class="nav-count hidden">!</span>
         </button>
-        <button id="tab-audit" class="seg-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-audit" data-tab="audit">
-          <span>Compare &amp; Audit</span>
-          <span id="badge-audit" class="nav-pill hidden">0</span>
+        <button id="tab-audit" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-audit" data-tab="audit">
+          <span>Audit</span>
+          <span id="badge-audit" class="nav-count hidden">0</span>
         </button>
       </nav>
 
-      <div class="utility-cluster">
-        <div class="control-group" title="Switch active shift snapshot">
+      <div class="topbar-controls">
+        <div class="control-pair" title="Active shift snapshot">
           <label class="sr-only" for="run-select">Active shift</label>
-          <select id="run-select" class="glass-select run-select" aria-label="Active shift"></select>
-          <button id="btn-delete-run" class="icon-btn danger-ghost hidden" type="button" title="Delete selected custom shift" aria-label="Delete selected shift">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+          <select id="run-select" class="ctrl-select run-select" aria-label="Active shift"></select>
+          <button id="btn-delete-run" class="icon-btn danger-ghost hidden" type="button" title="Delete custom shift" aria-label="Delete selected shift">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
               <path d="M4.5 6h11M8 6V4.5h4V6m-6 0 .7 9.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L14 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
         </div>
 
-        <div class="control-group" title="Switch operator persona for Separation of Duties">
-          <label class="sr-only" for="role-select">Operator role</label>
-          <select id="role-select" class="glass-select role-select" aria-label="Operator role">
-            <option value="k3_supervisor">Rina · K3 Supervisor</option>
-            <option value="maintenance_planner">Budi · Maint. Planner</option>
-            <option value="shift_lead">Dian · Shift Lead</option>
-            <option value="plant_engineer">Hendra · Plant Engineer</option>
-          </select>
-        </div>
+        <label class="sr-only" for="role-select">Operator role</label>
+        <select id="role-select" class="ctrl-select role-select" aria-label="Operator role" title="Operator persona (Separation of Duties)">
+          <option value="k3_supervisor">Rina · K3</option>
+          <option value="maintenance_planner">Budi · Maint.</option>
+          <option value="shift_lead">Dian · Lead</option>
+          <option value="plant_engineer">Hendra · Plant</option>
+        </select>
 
-        <button id="btn-theme" class="icon-btn" type="button" title="Toggle light or dark appearance" aria-label="Toggle color theme">
-          <span id="theme-icon-label">Light</span>
+        <button id="btn-theme" class="btn btn-ghost btn-sm" type="button" title="Switch Mineral Limestone / Basalt Matte theme" aria-label="Toggle color theme">
+          <span id="theme-icon-label">Dark</span>
         </button>
 
         <details id="export-menu" class="popover-menu">
-          <summary class="btn btn-subtle">Export &amp; Guide</summary>
+          <summary class="btn btn-ghost btn-sm">Export &#9662;</summary>
           <div class="popover-panel" role="menu">
-            <div class="popover-section-label">Shift Reports</div>
-            <a id="exp-handover" class="popover-item" href="#" download>Shift Handover Brief (.md)</a>
+            <a id="exp-handover" class="popover-item" href="#" download>Handover Brief (.md)</a>
             <a id="exp-odata" class="popover-item" href="#" download>SAP PM OData JSON</a>
             <a id="exp-wo-csv" class="popover-item" href="#" download>SAP PM Safe CSV</a>
             <a id="exp-alerts-csv" class="popover-item" href="#" download>Alerts CSV</a>
-            <a id="exp-sarif" class="popover-item" href="#" download>SARIF 2.1.0 Security/Ops</a>
-            <a id="exp-json" class="popover-item" href="#" download>Full Shift Snapshot (.json)</a>
+            <a id="exp-sarif" class="popover-item" href="#" download>SARIF 2.1.0</a>
+            <a id="exp-json" class="popover-item" href="#" download>Shift Snapshot (.json)</a>
             <div class="popover-divider"></div>
-            <div class="popover-section-label">Reference &amp; Ops</div>
-            <button id="btn-open-rules" class="popover-item" type="button">18-Rule Plain Guide</button>
+            <button id="btn-open-rules" class="popover-item" type="button">18-Rule Guide</button>
             <a class="popover-item" href="/metrics" target="_blank" rel="noopener">Prometheus /metrics</a>
           </div>
         </details>
@@ -90,134 +83,117 @@
   <main class="workspace-shell">
     <!-- ==================== WORKSPACE 1: OVERVIEW ==================== -->
     <section id="panel-overview" class="workspace-panel" role="tabpanel" aria-labelledby="tab-overview">
-      <article id="verdict-hero" class="verdict-hero" data-level="SAFE">
-        <div class="verdict-top-row">
-          <div class="verdict-pill-wrap">
-            <span id="verdict-pill" class="status-pill" data-tone="ok">LOADING SHIFT</span>
-            <span id="verdict-meta" class="verdict-meta">Preparing telemetry summary...</span>
-          </div>
-          <span id="verdict-impact" class="impact-pill hidden"></span>
-        </div>
-
-        <div class="verdict-body-grid">
-          <div class="score-column">
-            <div class="score-display-wrap">
-              <span id="verdict-score" class="score-display">--</span>
-              <span class="score-denom">/100</span>
+      <section id="telemetry-strip" class="instrument-bay telemetry-strip" data-level="SAFE">
+        <div class="tstrip-gauge-cell">
+          <canvas id="health-gauge-canvas" class="health-gauge-canvas" aria-label="Shift health score dial gauge"></canvas>
+          <div class="verdict-compact">
+            <div class="verdict-tag-row">
+              <span id="verdict-pill" class="status-tag" data-tone="ok">NORMAL</span>
+              <span id="verdict-meta" class="mono-meta">--</span>
             </div>
-            <span class="score-caption">Shift Health Score</span>
-          </div>
-
-          <div class="verdict-copy-col">
-            <h1 id="verdict-headline" class="verdict-headline">Loading mining &amp; smelter status...</h1>
-            <p id="verdict-summary" class="verdict-summary">Reading persisted shift telemetry, metallurgical balance, and maintenance queue.</p>
-            <p id="verdict-valuation" class="verdict-valuation hidden"></p>
-            <ol id="verdict-actions" class="verdict-action-list"></ol>
-          </div>
-
-          <div class="verdict-cta-col">
-            <button id="cta-review-actions" class="btn btn-primary" type="button">Review Action Queue</button>
-            <button id="cta-watch-live" class="btn btn-secondary" type="button">Start Live Simulation</button>
-            <a id="cta-handover" class="btn btn-subtle" href="#" download>Download Handover Brief</a>
+            <h1 id="verdict-headline" class="verdict-headline">Loading telemetry...</h1>
           </div>
         </div>
 
-        <div class="kpi-grid-4">
-          <div class="kpi-card">
-            <span class="kpi-label">Equipment Ready</span>
-            <strong id="kpi-assets-val" class="kpi-value">--</strong>
-            <span id="kpi-assets-sub" class="kpi-sub">Units operating within safe limits</span>
+        <div class="tstrip-sev-cell">
+          <div class="cell-head-row">
+            <span class="cell-label">Alert Distribution</span>
+            <span id="verdict-impact" class="impact-tag hidden"></span>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Copper &amp; Gold Recovery</span>
-            <strong id="kpi-recovery-val" class="kpi-value">--</strong>
-            <span id="kpi-recovery-sub" class="kpi-sub">Concentrator extraction efficiency</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Metal Balance Closure</span>
-            <strong id="kpi-closure-val" class="kpi-value">--</strong>
-            <span id="kpi-closure-sub" class="kpi-sub">Exact integer mass accounting</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Edge WAL &amp; Spool</span>
-            <strong id="kpi-wal-val" class="kpi-value">--</strong>
-            <span id="kpi-wal-sub" class="kpi-sub">Crash-safe field telemetry buffer</span>
-          </div>
-        </div>
-      </article>
-
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Mine-to-Smelter Process Flow</h2>
-            <p class="section-subtitle">Healthy equipment stays quiet; amber and red pills show peak anomalies. Click any unit to inspect its 30-tick sensor curve.</p>
-          </div>
-          <div class="section-actions">
-            <button id="btn-toggle-glossary" class="btn btn-subtle btn-sm" type="button" aria-expanded="false" aria-controls="glossary-strip">Plain Glossary</button>
-          </div>
+          <canvas id="severity-bar-canvas" class="severity-bar-canvas" aria-label="Alert severity distribution bar"></canvas>
         </div>
 
-        <div id="glossary-strip" class="glossary-strip hidden">
-          <div class="glossary-item"><strong>WMT &rarr; DMT</strong><span>Wet rock weight before drying vs dry ore weight used to calculate metal.</span></div>
-          <div class="glossary-item"><strong>Recovery %</strong><span>Share of copper or gold in mined rock successfully captured into concentrate or cathode.</span></div>
-          <div class="glossary-item"><strong>Closure Error</strong><span>Unexplained gap between metal entering the plant and metal measured in outputs + tailings.</span></div>
-          <div class="glossary-item"><strong>TKPH</strong><span>Ultra-class tire heat index (Ton-Kilometer-Per-Hour); above 1150 risks tire blowout.</span></div>
-          <div class="glossary-item"><strong>EWMA Vibration</strong><span>Smoothed bearing vibration trend that catches wear ramps before a shaft seizes.</span></div>
-          <div class="glossary-item"><strong>SAP PM Outbox</strong><span>Maintenance tickets requiring human approval &amp; two-person sign-off on P1 emergencies.</span></div>
+        <div class="tstrip-kpi-cell">
+          <span class="cell-label">Equipment</span>
+          <strong id="kpi-assets-val" class="kpi-num">--</strong>
+          <span id="kpi-assets-sub" class="kpi-ctx">--</span>
         </div>
 
-        <div class="conduit-wrap">
-          <canvas id="flow-conduit-canvas" class="flow-conduit-canvas" aria-label="Animated mine to smelter material flow"></canvas>
+        <div class="tstrip-kpi-cell">
+          <span class="cell-label">Recovery Cu · Au</span>
+          <strong id="kpi-recovery-val" class="kpi-num">--</strong>
+          <span id="kpi-recovery-sub" class="kpi-ctx">--</span>
         </div>
 
-        <div id="stage-grid" class="stage-grid"></div>
+        <div class="tstrip-kpi-cell">
+          <span class="cell-label">Metal Closure</span>
+          <strong id="kpi-closure-val" class="kpi-num">--</strong>
+          <span id="kpi-closure-sub" class="kpi-ctx">--</span>
+        </div>
+
+        <div class="tstrip-kpi-cell">
+          <span class="cell-label">Edge WAL</span>
+          <strong id="kpi-wal-val" class="kpi-num">--</strong>
+          <span id="kpi-wal-sub" class="kpi-ctx">--</span>
+        </div>
+
+        <div class="tstrip-action-cell">
+          <button id="cta-watch-live" class="btn btn-primary btn-sm" type="button">Live &#9654;</button>
+          <a id="cta-handover" class="btn btn-ghost btn-sm" href="#" download>Handover</a>
+        </div>
       </section>
 
-      <section id="decision-section" class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Needs Your Decision Now</h2>
-            <p class="section-subtitle">Prioritized emergencies, maintenance tickets, and equipment status translated into plain next steps.</p>
+      <div class="overview-cockpit">
+        <section class="instrument-bay cockpit-flow">
+          <div class="bay-header">
+            <h2 class="bay-title">Mine-to-Smelter Process Flow</h2>
+            <span id="flow-legend-note" class="mono-meta">Click any unit for 30-tick curve</span>
           </div>
-          <div class="persona-badge">
-            <span class="persona-dot" aria-hidden="true"></span>
-            <span id="active-persona-label">Acting as Rina Pratama (K3 Supervisor)</span>
+          <div class="conduit-wrap">
+            <canvas id="flow-conduit-canvas" class="flow-conduit-canvas" aria-label="Mine to smelter P&amp;ID metallurgical process flow"></canvas>
           </div>
-        </div>
+          <div id="stage-grid" class="stage-grid"></div>
+        </section>
 
-        <div class="filter-bar">
-          <div class="sub-segmented" role="tablist" aria-label="Decision Queue Views">
-            <button class="sub-seg-btn is-active" type="button" role="tab" aria-selected="true" data-view="action">Needs Action</button>
-            <button class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="issues">All Issues</button>
-            <button class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="tickets">Maintenance Queue</button>
-            <button id="btn-view-matrix" class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="matrix">All 13 Units</button>
+        <section class="instrument-bay cockpit-bullet">
+          <div class="bay-header">
+            <h2 class="bay-title">Fleet Sensor vs Limit</h2>
+            <span id="bullet-mode-tag" class="mono-meta">% of limit · click row</span>
+          </div>
+          <div class="bullet-wrap">
+            <canvas id="bullet-chart-canvas" class="bullet-chart-canvas" aria-label="Fleet sensor vs safe limit bullet chart"></canvas>
+          </div>
+        </section>
+      </div>
+
+      <section id="decision-section" class="instrument-bay">
+        <div class="ledger-toolbar">
+          <div class="ledger-toolbar-left">
+            <h2 class="bay-title">Decision Queue</h2>
+            <div class="sub-tabs" role="tablist" aria-label="Decision Queue Views">
+              <button class="sub-tab is-active" type="button" role="tab" aria-selected="true" data-view="action">Action</button>
+              <button class="sub-tab" type="button" role="tab" aria-selected="false" data-view="issues">Alerts</button>
+              <button class="sub-tab" type="button" role="tab" aria-selected="false" data-view="tickets">Tickets</button>
+              <button id="btn-view-matrix" class="sub-tab" type="button" role="tab" aria-selected="false" data-view="matrix">All Units</button>
+            </div>
           </div>
 
-          <div class="filter-inputs">
-            <select id="filter-zone" class="glass-select" aria-label="Filter by zone">
+          <div class="ledger-toolbar-right">
+            <select id="filter-zone" class="ctrl-select" aria-label="Filter by stage">
               <option value="all">All Stages</option>
               <option value="open_pit">Open Pit</option>
               <option value="crushing">Crushing</option>
               <option value="concentrator">Concentrator</option>
-              <option value="smelter">Double-Flash Smelter</option>
+              <option value="smelter">Smelter</option>
             </select>
-            <input id="filter-search" class="glass-input" type="search" placeholder="Search truck, furnace, rule..." aria-label="Search units or issues">
+            <input id="filter-search" class="ctrl-input" type="search" placeholder="Filter unit, rule..." aria-label="Search units or issues">
+            <span id="active-persona-label" class="persona-chip">Rina · K3</span>
           </div>
         </div>
 
-        <div id="action-cards-grid" class="action-cards-grid"></div>
+        <div id="action-cards-grid" class="ledger-list"></div>
 
         <div id="units-matrix-wrap" class="table-scroll hidden">
-          <table class="clean-table">
+          <table class="data-table">
             <thead>
               <tr>
-                <th>Equipment</th>
+                <th>Unit</th>
                 <th>Stage</th>
                 <th>Status</th>
-                <th>Score</th>
-                <th>Peak / Worst Anomaly</th>
-                <th>Latest Reading</th>
-                <th>Issues</th>
+                <th>Health</th>
+                <th>Peak / Anomaly</th>
+                <th>Latest</th>
+                <th>Alerts</th>
               </tr>
             </thead>
             <tbody id="units-matrix-body"></tbody>
@@ -228,104 +204,78 @@
 
     <!-- ==================== WORKSPACE 2: LIVE LAB ==================== -->
     <section id="panel-live" class="workspace-panel hidden" role="tabpanel" aria-labelledby="tab-live">
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Real-Time OT-to-IT Mine Simulation</h2>
-            <p class="section-subtitle">Stream live 13-unit sensor ticks through the real CRC32C WAL spool and 18-rule engine, inject live faults, or cut field connectivity.</p>
-          </div>
-          <span id="live-status-pill" class="status-pill" data-tone="muted">STANDBY</span>
-        </div>
-
-        <div class="live-toolbar">
-          <div class="live-toolbar-group">
-            <label class="field-label" for="live-sim-scenario">Scenario</label>
-            <select id="live-sim-scenario" class="glass-select">
-              <option value="nominal">Nominal Operations</option>
-              <option value="fault_shift">Fault Shift (Pit + Plant)</option>
-              <option value="outage_storm">Outage Storm (LTE Drop)</option>
-              <option value="smelter_upset">Smelter Upset (Matte + Au)</option>
+      <section class="instrument-bay">
+        <div class="live-control-bar">
+          <div class="live-control-left">
+            <span id="live-status-pill" class="status-tag" data-tone="muted">STANDBY</span>
+            <select id="live-sim-scenario" class="ctrl-select" aria-label="Simulation scenario">
+              <option value="nominal">Nominal</option>
+              <option value="fault_shift">Fault Shift</option>
+              <option value="outage_storm">Outage Storm</option>
+              <option value="smelter_upset">Smelter Upset</option>
             </select>
-          </div>
-
-          <div class="live-toolbar-group">
-            <label class="field-label" for="live-sim-speed">Tick Pace</label>
-            <select id="live-sim-speed" class="glass-select">
-              <option value="1500">Calm (1.5s)</option>
-              <option value="900" selected>Normal (0.9s)</option>
-              <option value="400">Fast (0.4s)</option>
+            <select id="live-sim-speed" class="ctrl-select" aria-label="Tick pace">
+              <option value="1500">1.5s / tick</option>
+              <option value="900" selected>0.9s / tick</option>
+              <option value="400">0.4s / tick</option>
             </select>
+            <button id="btn-live-toggle" class="btn btn-primary btn-sm" type="button">Start Live &#9654;</button>
           </div>
 
-          <div class="live-toolbar-actions">
-            <button id="btn-live-toggle" class="btn btn-primary" type="button">Start Live Mine</button>
-          </div>
-
-          <div class="live-toolbar-divider"></div>
-
-          <div class="live-toolbar-group">
-            <label class="field-label" for="live-fault-select">Inject Live Fault</label>
-            <div class="inline-combo">
-              <select id="live-fault-select" class="glass-select">
-                <option value="coolant_spike">Coolant Overheat (HT-793-03 · 113.5 C)</option>
-                <option value="so2_breach">SO2 Gas Leak (SM-OG-01 · 325 ppm)</option>
-                <option value="matte_overheat">Furnace Matte Overheat (SM-FF-01 · 1335 C)</option>
-                <option value="oil_collapse">Oil Pressure Collapse (HT-793-05 · 135 kPa)</option>
-                <option value="fatigue">Operator Microsleep (HT-793-02)</option>
-                <option value="vibration_ramp">Bearing Vibration Spike (HT-793-03 · 8.9 mm/s)</option>
-              </select>
-              <button id="btn-inject-fault" class="btn btn-danger-soft" type="button">Inject Fault</button>
-            </div>
+          <div class="live-control-right">
+            <select id="live-fault-select" class="ctrl-select" aria-label="Fault to inject">
+              <option value="coolant_spike">Coolant 113.5°C · HT-793-03</option>
+              <option value="so2_breach">SO2 325 ppm · SM-OG-01</option>
+              <option value="matte_overheat">Matte 1335°C · SM-FF-01</option>
+              <option value="oil_collapse">Oil 135 kPa · HT-793-05</option>
+              <option value="fatigue">Microsleep · HT-793-02</option>
+              <option value="vibration_ramp">Vibration 8.9 mm/s · HT-793-03</option>
+            </select>
+            <button id="btn-inject-fault" class="btn btn-danger-soft btn-sm" type="button">Inject</button>
           </div>
         </div>
 
-        <div class="live-counters-grid">
-          <div class="mini-stat"><span class="mini-label">Live Tick</span><strong id="live-stat-tick" class="mini-val">0</strong></div>
-          <div class="mini-stat"><span class="mini-label">Edge WAL</span><strong id="live-stat-wal" class="mini-val">0 B</strong></div>
-          <div class="mini-stat"><span class="mini-label">Edge Buffered</span><strong id="live-stat-buffered" class="mini-val">0</strong></div>
-          <div class="mini-stat"><span class="mini-label">HQ Accepted</span><strong id="live-stat-accepted" class="mini-val">0</strong></div>
-          <div class="mini-stat"><span class="mini-label">Dupes Blocked</span><strong id="live-stat-dups" class="mini-val">0</strong></div>
-          <div class="mini-stat"><span class="mini-label">Crash Tails / SAP</span><strong id="live-stat-sap" class="mini-val">0 / 0 ok</strong></div>
+        <div class="counter-strip-6">
+          <div class="counter-cell"><span class="cell-label">Tick</span><strong id="live-stat-tick" class="counter-num">0</strong></div>
+          <div class="counter-cell"><span class="cell-label">WAL</span><strong id="live-stat-wal" class="counter-num">0 B</strong></div>
+          <div class="counter-cell"><span class="cell-label">Buffered</span><strong id="live-stat-buffered" class="counter-num">0</strong></div>
+          <div class="counter-cell"><span class="cell-label">HQ Accepted</span><strong id="live-stat-accepted" class="counter-num">0</strong></div>
+          <div class="counter-cell"><span class="cell-label">Dupes</span><strong id="live-stat-dups" class="counter-num">0</strong></div>
+          <div class="counter-cell"><span class="cell-label">Crash / SAP</span><strong id="live-stat-sap" class="counter-num">0 / 0 ok</strong></div>
         </div>
 
-        <div class="live-two-col">
-          <div class="live-chart-panel">
-            <div class="subpanel-header">
-              <div>
-                <h3 class="subpanel-title">Live Sensor Oscilloscope</h3>
-                <span class="subpanel-hint">Real-time Coolant °C, SO₂ ppm, Matte °C &amp; Vibration normalized against danger thresholds</span>
-              </div>
-              <button id="btn-open-live-run" class="btn btn-subtle btn-sm hidden" type="button">Open Live Run in Overview</button>
+        <div class="live-main-grid">
+          <div class="live-scope-col">
+            <div class="subbar">
+              <span class="subbar-title">Sensor Oscilloscope</span>
+              <button id="btn-open-live-run" class="btn btn-ghost btn-sm hidden" type="button">Inspect Live Run</button>
             </div>
-            <canvas id="live-oscilloscope-canvas" class="oscilloscope-canvas" aria-label="Live sensor oscilloscope chart"></canvas>
+            <canvas id="live-oscilloscope-canvas" class="oscilloscope-canvas" aria-label="Live sensor oscilloscope"></canvas>
 
-            <div class="replay-box">
-              <div class="subpanel-header">
-                <div>
-                  <h3 class="subpanel-title">Shift Replay &amp; 1:1 Timeline Scrubber</h3>
-                  <span id="replay-status-text" class="subpanel-hint">Drag scrubber or stream any stored shift tick-by-tick over SSE</span>
+            <div class="replay-bay">
+              <div class="subbar">
+                <div class="replay-head-left">
+                  <span class="subbar-title">Timeline Scrubber</span>
+                  <span id="replay-status-text" class="mono-meta">Drag or replay stored shift</span>
                 </div>
-                <div class="inline-combo">
-                  <select id="replay-speed-select" class="glass-select" aria-label="Replay speed">
+                <div class="control-pair">
+                  <select id="replay-speed-select" class="ctrl-select" aria-label="Replay speed">
                     <option value="1">1x</option>
                     <option value="4" selected>4x</option>
                     <option value="10">10x</option>
                   </select>
-                  <button id="btn-replay-toggle" class="btn btn-secondary btn-sm" type="button">Replay Shift</button>
+                  <button id="btn-replay-toggle" class="btn btn-ghost btn-sm" type="button">Replay</button>
                 </div>
               </div>
-              <canvas id="scrubber-canvas" class="scrubber-canvas" aria-label="Draggable shift replay timeline scrubber"></canvas>
+              <canvas id="scrubber-canvas" class="scrubber-canvas" aria-label="1:1 draggable shift replay timeline scrubber"></canvas>
               <div id="replay-stage-strip" class="replay-stage-strip"></div>
             </div>
           </div>
 
-          <div class="live-feed-panel">
-            <div class="subpanel-header">
-              <div>
-                <h3 class="subpanel-title">Live Gateway &amp; SAP Event Feed</h3>
-                <span class="subpanel-hint">Real SSE events from WAL, rules, chaos controls, and SAP OData retries</span>
-              </div>
-              <button id="btn-clear-feed" class="btn btn-subtle btn-sm" type="button">Clear View</button>
+          <div class="live-feed-col">
+            <div class="subbar">
+              <span class="subbar-title">Event Stream</span>
+              <button id="btn-clear-feed" class="btn btn-ghost btn-sm" type="button">Clear</button>
             </div>
             <div id="live-event-feed" class="live-event-feed"></div>
           </div>
@@ -333,95 +283,86 @@
       </section>
 
       <div class="lab-bottom-grid">
-        <section class="surface-card">
-          <div class="section-header">
-            <div>
-              <h2 class="section-title">Chaos &amp; Resilience Lab</h2>
-              <p class="section-subtitle">Trigger real backend outages and crash recoveries — never fake UI toggles.</p>
-            </div>
+        <section class="instrument-bay">
+          <div class="bay-header">
+            <h2 class="bay-title">Chaos Switches</h2>
+            <span class="mono-meta">Live WAL &amp; Mock SAP</span>
           </div>
-
-          <div class="chaos-list">
-            <div class="chaos-item">
-              <div class="chaos-copy">
-                <div class="chaos-title-row">
-                  <strong>Cut Pit LTE Link</strong>
-                  <span id="chaos-lte-badge" class="status-pill" data-tone="ok">ONLINE</span>
+          <div class="chaos-rows">
+            <div class="chaos-row">
+              <div class="chaos-info">
+                <div class="chaos-head">
+                  <span id="chaos-lte-led" class="status-led" data-tone="ok" aria-hidden="true"></span>
+                  <strong>Cut Pit LTE</strong>
+                  <span id="chaos-lte-badge" class="status-tag" data-tone="ok">ONLINE</span>
                 </div>
-                <p>Simulates an open-pit mesh dropout. Incoming ticks buffer in the local CRC32C WAL while HQ pauses; flushing replays frames with intentional retries to prove zero data loss and idempotent deduplication.</p>
+                <span class="chaos-hint">Buffers edge WAL; flush proves dedup</span>
               </div>
-              <div class="chaos-actions">
-                <button id="btn-chaos-lte" class="btn btn-secondary btn-sm" type="button">Cut LTE Link</button>
-                <button id="btn-chaos-flush" class="btn btn-subtle btn-sm" type="button">Flush Edge Buffer</button>
-                <button id="btn-chaos-burst" class="btn btn-subtle btn-sm" type="button">Send 5-Tick Burst</button>
+              <div class="chaos-btns">
+                <button id="btn-chaos-lte" class="btn btn-ghost btn-sm" type="button">Cut LTE</button>
+                <button id="btn-chaos-flush" class="btn btn-ghost btn-sm" type="button">Flush</button>
+                <button id="btn-chaos-burst" class="btn btn-ghost btn-sm" type="button">5-Tick Burst</button>
               </div>
             </div>
 
-            <div class="chaos-item">
-              <div class="chaos-copy">
-                <div class="chaos-title-row">
-                  <strong>Power-Loss Torn WAL Crash</strong>
-                  <span id="chaos-wal-badge" class="status-pill" data-tone="muted">READY</span>
+            <div class="chaos-row">
+              <div class="chaos-info">
+                <div class="chaos-head">
+                  <span id="chaos-wal-led" class="status-led" data-tone="muted" aria-hidden="true"></span>
+                  <strong>Torn WAL Crash</strong>
+                  <span id="chaos-wal-badge" class="status-tag" data-tone="muted">READY</span>
                 </div>
-                <p>Appends a real partial corrupt frame to disk WAL, then runs CRC32C crash recovery to truncate only the damaged tail without losing committed telemetry.</p>
-                <p id="chaos-wal-result" class="chaos-result hidden"></p>
+                <span id="chaos-wal-result" class="chaos-hint">Corrupts tail; CRC32C truncates safely</span>
               </div>
-              <div class="chaos-actions">
+              <div class="chaos-btns">
                 <button id="btn-chaos-torn" class="btn btn-danger-soft btn-sm" type="button">Inject Torn WAL</button>
               </div>
             </div>
 
-            <div class="chaos-item">
-              <div class="chaos-copy">
-                <div class="chaos-title-row">
-                  <strong>SAP S/4HANA 503 Outage</strong>
-                  <span id="chaos-sap-badge" class="status-pill" data-tone="ok">SAP ONLINE</span>
+            <div class="chaos-row">
+              <div class="chaos-info">
+                <div class="chaos-head">
+                  <span id="chaos-sap-led" class="status-led" data-tone="ok" aria-hidden="true"></span>
+                  <strong>SAP 503 Outage</strong>
+                  <span id="chaos-sap-badge" class="status-tag" data-tone="ok">ONLINE</span>
                 </div>
-                <p>Forces the embedded Mock SAP OData server to return 503. Dispatching an approved ticket triggers 3 exponential-backoff retries into the Dead-Letter Queue (DLQ), ready to replay once SAP recovers.</p>
+                <span class="chaos-hint">Forces 503; 3 retries to DLQ</span>
               </div>
-              <div class="chaos-actions">
-                <button id="btn-chaos-sap" class="btn btn-secondary btn-sm" type="button">Simulate SAP 503</button>
+              <div class="chaos-btns">
+                <button id="btn-chaos-sap" class="btn btn-ghost btn-sm" type="button">Simulate 503</button>
               </div>
             </div>
           </div>
         </section>
 
-        <section class="surface-card">
-          <div class="section-header">
-            <div>
-              <h2 class="section-title">Upload &amp; Audit Your Own Data</h2>
-              <p class="section-subtitle">Drop a custom .csv or .ndjson telemetry log (always bypasses LTE cut) or generate a fresh simulated shift.</p>
+        <section class="instrument-bay">
+          <div class="bay-header">
+            <h2 class="bay-title">Upload &amp; Generate</h2>
+            <div class="control-pair">
+              <a class="btn btn-ghost btn-sm" href="/api/templates/csv" download>Sample CSV</a>
+              <a class="btn btn-ghost btn-sm" href="/api/templates/ndjson" download>Sample NDJSON</a>
             </div>
           </div>
 
-          <div id="upload-dropzone" class="upload-dropzone" tabindex="0" role="button" aria-label="Drop CSV or NDJSON file here or click to browse">
+          <div id="upload-dropzone" class="upload-dropzone" tabindex="0" role="button" aria-label="Drop CSV or NDJSON file or click to browse">
             <input id="upload-file-input" class="sr-only" type="file" accept=".csv,.ndjson,.jsonl,.txt">
-            <strong class="dropzone-title">Drop .csv or .ndjson telemetry here</strong>
-            <span class="dropzone-sub">Up to 4 MiB · Partial fleets supported (no false offline alarms for missing units)</span>
-            <span id="upload-status-msg" class="dropzone-status hidden"></span>
+            <strong>Drop .csv / .ndjson · Max 4 MiB</strong>
+            <span id="upload-status-msg" class="mono-meta">Click to browse · bypasses LTE cut</span>
           </div>
 
-          <div class="template-row">
-            <a class="btn btn-subtle btn-sm" href="/api/templates/csv" download>Download Sample CSV</a>
-            <a class="btn btn-subtle btn-sm" href="/api/templates/ndjson" download>Download Sample NDJSON</a>
-          </div>
-
-          <div class="sim-generator-box">
-            <h3 class="subpanel-title">Generate New Stored Shift</h3>
-            <div class="sim-gen-row">
-              <select id="gen-scenario" class="glass-select" aria-label="Scenario to generate">
-                <option value="nominal">Nominal</option>
-                <option value="fault_shift" selected>Fault Shift</option>
-                <option value="outage_storm">Outage Storm</option>
-                <option value="smelter_upset">Smelter Upset</option>
-              </select>
-              <input id="gen-seed" class="glass-input seed-input" type="number" value="77" min="1" max="999999" aria-label="Deterministic seed">
-              <label class="checkbox-label">
-                <input id="gen-torn-wal" type="checkbox">
-                <span>Torn WAL</span>
-              </label>
-              <button id="btn-gen-shift" class="btn btn-primary btn-sm" type="button">Generate Shift</button>
-            </div>
+          <div class="gen-row">
+            <select id="gen-scenario" class="ctrl-select" aria-label="Scenario to generate">
+              <option value="nominal">Nominal</option>
+              <option value="fault_shift" selected>Fault Shift</option>
+              <option value="outage_storm">Outage Storm</option>
+              <option value="smelter_upset">Smelter Upset</option>
+            </select>
+            <input id="gen-seed" class="ctrl-input seed-input" type="number" value="77" min="1" max="999999" aria-label="Seed">
+            <label class="check-inline">
+              <input id="gen-torn-wal" type="checkbox">
+              <span>Torn WAL</span>
+            </label>
+            <button id="btn-gen-shift" class="btn btn-primary btn-sm" type="button">Generate Shift</button>
           </div>
         </section>
       </div>
@@ -429,169 +370,152 @@
 
     <!-- ==================== WORKSPACE 3: METAL BALANCE ==================== -->
     <section id="panel-balance" class="workspace-panel hidden" role="tabpanel" aria-labelledby="tab-balance">
-      <div class="explainer-banner">
-        <strong>What is Copper &amp; Gold Mass Balance?</strong>
-        <span>Wet ore from the open pit is weighed, dried (WMT &rarr; DMT), processed into Copper+Gold concentrate, and refined into 99.99% Cu cathode and Dor&eacute; gold. All accounting uses exact integers (1 kg &times; 1 ppm = 1 mg Cu; 1 kg &times; 1 ppb = 1 &micro;g Au) so zero rounding error hides missing metal.</span>
+      <div class="balance-visual-grid">
+        <section class="instrument-bay balance-sankey-bay">
+          <div class="bay-header">
+            <div class="bay-title-group">
+              <h2 class="bay-title">Copper &amp; Gold Mass Flow</h2>
+              <span id="balance-verdict-pill" class="status-tag" data-tone="ok">BALANCED</span>
+            </div>
+            <span id="sankey-hover-readout" class="mono-meta">Hover node for exact mg Cu / &micro;g Au</span>
+          </div>
+          <canvas id="sankey-canvas" class="sankey-canvas" aria-label="Copper and gold metallurgical Sankey flow"></canvas>
+        </section>
+
+        <section class="instrument-bay balance-gauges-bay">
+          <div class="bay-header">
+            <h2 class="bay-title">Metallurgical Margins</h2>
+            <span class="mono-meta">Exact int64 · kg &times; ppm</span>
+          </div>
+          <canvas id="balance-gauges-canvas" class="balance-gauges-canvas" aria-label="Metallurgical performance bullet gauges"></canvas>
+        </section>
       </div>
 
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Copper &amp; Gold Value-Chain Flow</h2>
-            <p id="sankey-hover-readout" class="section-subtitle">Hover over any stream node to inspect exact integer mg Cu / &micro;g Au precision.</p>
-          </div>
-          <div class="section-actions">
-            <span id="balance-verdict-pill" class="status-pill" data-tone="ok">BALANCED</span>
-          </div>
+      <div id="balance-alerts-list" class="balance-alert-strip hidden"></div>
+
+      <section class="instrument-bay">
+        <div class="bay-header">
+          <h2 class="bay-title">What-If Assay Bench</h2>
+          <span id="whatif-verdict-text" class="mono-meta">Exact shift balance loaded</span>
         </div>
 
-        <canvas id="sankey-canvas" class="sankey-canvas" aria-label="Copper and gold metallurgical mass balance flow diagram"></canvas>
-
-        <div class="balance-metrics-strip">
-          <div class="mini-stat"><span class="mini-label">Cu Recovery</span><strong id="bal-cu-rec" class="mini-val">--</strong></div>
-          <div class="mini-stat"><span class="mini-label">Au Recovery</span><strong id="bal-au-rec" class="mini-val">--</strong></div>
-          <div class="mini-stat"><span class="mini-label">Cu Closure Gap</span><strong id="bal-cu-close" class="mini-val">--</strong></div>
-          <div class="mini-stat"><span class="mini-label">Solids Conservation</span><strong id="bal-solids" class="mini-val">--</strong></div>
-          <div class="mini-stat"><span class="mini-label">Smelter Cathode</span><strong id="bal-smelter-rec" class="mini-val">--</strong></div>
-          <div class="mini-stat"><span class="mini-label">Fleet Fuel Drift</span><strong id="bal-fuel-drift" class="mini-val">--</strong></div>
-        </div>
-
-        <div id="balance-alerts-list" class="balance-alerts-list"></div>
-      </section>
-
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Interactive What-If Calculator</h2>
-            <p class="section-subtitle">Drag any metallurgical assumption to watch recovery, closure error, triggered rules, and illustrative shift value update live.</p>
-          </div>
-          <div class="whatif-impact-box">
-            <span class="mini-label">Illustrative Value at Risk</span>
-            <strong id="whatif-impact-val" class="whatif-impact-num">$0 / shift</strong>
-            <span class="whatif-note">Reference prices only · not live market feed</span>
-          </div>
-        </div>
-
-        <div class="sliders-grid">
-          <label class="slider-card">
-            <span class="slider-head"><span>Ore Moisture (WMT &rarr; DMT)</span><strong id="val-moisture">4.5%</strong></span>
+        <div class="sliders-grid-4x2">
+          <label class="slider-cell">
+            <div class="slider-top"><span>Ore Moisture</span><strong id="val-moisture">4.5%</strong></div>
             <input id="sl-moisture" type="range" min="0" max="15" step="0.1" value="4.5">
-            <span class="slider-hint">Water deducted before concentrator metal accounting</span>
+            <span class="slider-limit">WMT &rarr; DMT</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Feed Copper Grade</span><strong id="val-cu-grade">0.58%</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Feed Cu Grade</span><strong id="val-cu-grade">0.58%</strong></div>
             <input id="sl-cu-grade" type="range" min="0.20" max="1.50" step="0.01" value="0.58">
-            <span class="slider-hint">Copper concentration in milled dry ore (1.00% = 10,000 ppm)</span>
+            <span class="slider-limit">1% = 10k ppm</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Feed Gold Grade</span><strong id="val-au-grade">0.45 g/t</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Feed Au Grade</span><strong id="val-au-grade">0.45 g/t</strong></div>
             <input id="sl-au-grade" type="range" min="0.10" max="1.50" step="0.01" value="0.45">
-            <span class="slider-hint">Gold grade in grams per dry tonne (1 g/t = 1,000 ppb)</span>
+            <span class="slider-limit">1 g/t = 1k ppb</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Crusher Belt Variance</span><strong id="val-belt-var">0.4%</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Belt Variance</span><strong id="val-belt-var">0.4%</strong></div>
             <input id="sl-belt-var" type="range" min="0" max="10" step="0.1" value="0.4">
-            <span class="slider-hint">Pit dispatch vs belt scale gap (&gt; 3.50% triggers BIJIH013)</span>
+            <span class="slider-limit">Limit 3.5% · BIJIH013</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Concentrator Cu Recovery</span><strong id="val-cu-rec">88.5%</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Cu Recovery</span><strong id="val-cu-rec">88.5%</strong></div>
             <input id="sl-cu-rec" type="range" min="70" max="95" step="0.1" value="88.5">
-            <span class="slider-hint">Target 88.0% (&lt; 84.0% or &gt; 3% below target triggers BIJIH015)</span>
+            <span class="slider-limit">Target 88% · BIJIH015</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Unaccounted Closure Gap</span><strong id="val-closure-sim">0.2%</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Closure Gap</span><strong id="val-closure-sim">0.2%</strong></div>
             <input id="sl-closure-sim" type="range" min="0" max="8" step="0.1" value="0.2">
-            <span class="slider-hint">Missing copper sampler/hold-up gap (&gt; 2.50% triggers BIJIH014)</span>
+            <span class="slider-limit">Limit 2.5% · BIJIH014</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Smelter Cathode Recovery</span><strong id="val-smelt-rec">97.2%</strong></span>
+          <label class="slider-cell">
+            <div class="slider-top"><span>Smelter Cathode</span><strong id="val-smelt-rec">97.2%</strong></div>
             <input id="sl-smelt-rec" type="range" min="88" max="99.5" step="0.1" value="97.2">
-            <span class="slider-hint">Double-flash furnace recovery (&lt; 95.5% triggers BIJIH018)</span>
+            <span class="slider-limit">Min 95.5% · BIJIH018</span>
           </label>
-          <label class="slider-card">
-            <span class="slider-head"><span>Reference Cu / Au Prices</span><strong id="val-prices">$9,500/t · $85/g</strong></span>
-            <div class="price-inputs-row">
-              <input id="inp-cu-price" class="glass-input" type="number" min="1000" max="30000" step="100" value="9500" aria-label="Illustrative copper price USD per tonne">
-              <input id="inp-au-price" class="glass-input" type="number" min="10" max="300" step="1" value="85" aria-label="Illustrative gold price USD per gram">
+          <label class="slider-cell">
+            <div class="slider-top"><span>Ref Cu / Au</span><strong id="val-prices">$9,500 · $85</strong></div>
+            <div class="price-pair">
+              <input id="inp-cu-price" class="ctrl-input" type="number" min="1000" max="30000" step="100" value="9500" aria-label="Reference copper USD per tonne">
+              <input id="inp-au-price" class="ctrl-input" type="number" min="10" max="300" step="1" value="85" aria-label="Reference gold USD per gram">
             </div>
-            <span class="slider-hint">Illustrative $/t Cu and $/g Au valuation reference</span>
+            <span class="slider-limit">$/t Cu · $/g Au ref</span>
           </label>
         </div>
 
-        <div class="whatif-footer">
-          <div id="whatif-verdict-text" class="whatif-verdict-text">Ready to verify exact math/big integer reconciliation via Go backend.</div>
-          <div class="whatif-actions">
-            <button id="btn-whatif-reset" class="btn btn-subtle" type="button">Reset to Shift</button>
-            <button id="btn-whatif-verify" class="btn btn-secondary" type="button">Verify Exact Integer Balance</button>
-            <button id="btn-whatif-save" class="btn btn-primary" type="button">Save as Shift Snapshot</button>
+        <div class="whatif-bar">
+          <div class="exposure-readout" title="Illustrative valuation using reference prices only (not a live market feed).">
+            <span class="cell-label">Illustrative Exposure</span>
+            <strong id="whatif-impact-val" class="exposure-num">$0 / shift</strong>
+          </div>
+          <div class="whatif-btns">
+            <button id="btn-whatif-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
+            <button id="btn-whatif-verify" class="btn btn-secondary btn-sm" type="button">Verify Exact (Go)</button>
+            <button id="btn-whatif-save" class="btn btn-primary btn-sm" type="button">Save Snapshot</button>
           </div>
         </div>
       </section>
     </section>
 
-    <!-- ==================== WORKSPACE 4: COMPARE & AUDIT ==================== -->
+    <!-- ==================== WORKSPACE 4: AUDIT & COMPARE ==================== -->
     <section id="panel-audit" class="workspace-panel hidden" role="tabpanel" aria-labelledby="tab-audit">
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Shift Regression Comparison</h2>
-            <p class="section-subtitle">Compare any baseline shift against a candidate shift. Click any new or resolved issue to inspect the equipment curve.</p>
+      <section class="instrument-bay">
+        <div class="bay-header">
+          <div class="bay-title-group">
+            <h2 class="bay-title">Shift Regression</h2>
+            <span id="diff-verdict-banner" class="status-tag" data-tone="ok">READY</span>
           </div>
-          <div class="diff-controls">
-            <select id="diff-base-select" class="glass-select" aria-label="Baseline shift"></select>
-            <button id="btn-diff-swap" class="btn btn-subtle btn-sm" type="button" title="Swap baseline and candidate">Swap &harr;</button>
-            <select id="diff-cand-select" class="glass-select" aria-label="Candidate shift"></select>
+          <div class="diff-selectors">
+            <select id="diff-base-select" class="ctrl-select" aria-label="Baseline shift"></select>
+            <button id="btn-diff-swap" class="btn btn-ghost btn-sm" type="button" title="Swap baseline and candidate">Swap &#8596;</button>
+            <select id="diff-cand-select" class="ctrl-select" aria-label="Candidate shift"></select>
           </div>
         </div>
 
-        <div id="diff-verdict-banner" class="diff-banner" data-tone="ok">Select two shifts to compare.</div>
-
-        <div class="kpi-grid-4">
-          <div class="kpi-card"><span class="kpi-label">Health Score Delta</span><strong id="diff-score-delta" class="kpi-value">--</strong><span id="diff-score-sub" class="kpi-sub">Baseline vs candidate</span></div>
-          <div class="kpi-card"><span class="kpi-label">Critical Alerts Delta</span><strong id="diff-crit-delta" class="kpi-value">--</strong><span class="kpi-sub">New severe safety/asset events</span></div>
-          <div class="kpi-card"><span class="kpi-label">Cu Recovery Delta</span><strong id="diff-rec-delta" class="kpi-value">--</strong><span class="kpi-sub">Concentrator copper shift</span></div>
-          <div class="kpi-card"><span class="kpi-label">Closure Error Delta</span><strong id="diff-close-delta" class="kpi-value">--</strong><span class="kpi-sub">Unaccounted metal change</span></div>
+        <div class="diff-canvas-wrap">
+          <canvas id="diff-chart-canvas" class="diff-chart-canvas" aria-label="Shift regression diverging delta bar chart"></canvas>
         </div>
 
-        <div class="diff-lists-grid">
-          <div class="diff-list-col">
-            <h3 class="subpanel-title">New Issues in Candidate</h3>
+        <div class="diff-chips-grid">
+          <div class="diff-chips-col">
+            <span class="cell-label">New Issues</span>
             <div id="diff-new-list" class="issue-chip-list"></div>
           </div>
-          <div class="diff-list-col">
-            <h3 class="subpanel-title">Resolved Since Baseline</h3>
+          <div class="diff-chips-col">
+            <span class="cell-label">Resolved</span>
             <div id="diff-resolved-list" class="issue-chip-list"></div>
           </div>
         </div>
       </section>
 
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">SHA-256 Governance Audit Chain</h2>
-            <p class="section-subtitle">Every work-order creation, approval, SAP dispatch, and closure is cryptographically chained from GENESIS.</p>
+      <section class="instrument-bay">
+        <div class="bay-header">
+          <div class="bay-title-group">
+            <h2 class="bay-title">SHA-256 Audit Chain</h2>
+            <span id="audit-chain-pill" class="status-tag" data-tone="ok">CHAIN VALID</span>
           </div>
-          <div class="section-actions">
-            <span id="audit-chain-pill" class="status-pill" data-tone="ok">CHAIN VALID</span>
-            <button id="btn-audit-verify" class="btn btn-secondary btn-sm" type="button">Verify Integrity Live</button>
-            <button id="btn-audit-tamper" class="btn btn-danger-soft btn-sm" type="button">Test Tamper Detection</button>
+          <div class="control-pair">
+            <button id="btn-audit-verify" class="btn btn-secondary btn-sm" type="button">Verify Live</button>
+            <button id="btn-audit-tamper" class="btn btn-danger-soft btn-sm" type="button">Test Tamper</button>
           </div>
         </div>
 
-        <div id="tamper-result-banner" class="tamper-banner hidden"></div>
+        <div id="tamper-result-banner" class="inline-banner hidden"></div>
         <div id="audit-chain-visual" class="audit-chain-visual"></div>
 
         <div class="table-scroll">
-          <table class="clean-table">
+          <table class="data-table">
             <thead>
               <tr>
                 <th>Seq</th>
-                <th>Time (UTC)</th>
+                <th>UTC</th>
                 <th>Actor</th>
                 <th>Action</th>
                 <th>Target</th>
                 <th>Detail</th>
-                <th>SHA-256 Digest</th>
+                <th>SHA-256</th>
               </tr>
             </thead>
             <tbody id="audit-table-body"></tbody>
@@ -599,21 +523,15 @@
         </div>
       </section>
 
-      <section class="surface-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Enterprise Exports &amp; 18-Rule Reference</h2>
-            <p class="section-subtitle">Download SAP PM OData envelopes, formula-safe CSVs, SARIF 2.1.0, or search every deterministic rule.</p>
+      <section class="instrument-bay">
+        <div class="bay-header">
+          <h2 class="bay-title">18-Rule Reference</h2>
+          <div class="control-pair">
+            <input id="inline-rules-search" class="ctrl-input" type="search" placeholder="Search BIJIH001-018..." aria-label="Search rule catalog">
+            <a id="audit-exp-odata" class="btn btn-ghost btn-sm" href="#" download>OData</a>
+            <a id="audit-exp-csv" class="btn btn-ghost btn-sm" href="#" download>Safe CSV</a>
+            <a id="audit-exp-handover" class="btn btn-ghost btn-sm" href="#" download>Handover</a>
           </div>
-          <div class="section-actions">
-            <a id="audit-exp-odata" class="btn btn-secondary btn-sm" href="#" download>SAP PM OData JSON</a>
-            <a id="audit-exp-csv" class="btn btn-subtle btn-sm" href="#" download>SAP PM Safe CSV</a>
-            <a id="audit-exp-handover" class="btn btn-subtle btn-sm" href="#" download>Handover Brief</a>
-          </div>
-        </div>
-
-        <div class="rules-search-row">
-          <input id="inline-rules-search" class="glass-input" type="search" placeholder="Search BIJIH001-BIJIH018 by symptom, equipment, or SAP code..." aria-label="Search rule catalog">
         </div>
         <div id="inline-rules-list" class="rules-grid"></div>
       </section>
@@ -631,43 +549,41 @@
       <div class="sheet-header">
         <div>
           <div class="sheet-title-row">
-            <h2 id="inspector-title" class="sheet-title">Equipment Inspector</h2>
-            <span id="inspector-status" class="status-pill" data-tone="ok">HEALTHY</span>
+            <h2 id="inspector-title" class="sheet-title">Unit Inspector</h2>
+            <span id="inspector-status" class="status-tag" data-tone="ok">HEALTHY</span>
+            <strong id="inspector-score-pill" class="mono-score">100/100</strong>
           </div>
-          <p id="inspector-meta" class="sheet-meta">--</p>
+          <p id="inspector-meta" class="mono-meta">--</p>
         </div>
         <button id="btn-close-inspector" class="icon-btn" type="button" aria-label="Close inspector">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
             <path d="M5 5l10 10M15 5 5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
           </svg>
         </button>
       </div>
 
-      <div id="inspector-peak-banner" class="inspector-peak-banner hidden"></div>
+      <div id="inspector-peak-banner" class="inline-banner hidden"></div>
 
-      <div class="sheet-section">
-        <div class="subpanel-header">
-          <div>
-            <h3 class="subpanel-title">30-Tick Sensor Curve</h3>
-            <span id="inspector-hover-readout" class="subpanel-hint">Hover over the chart to read exact tick values</span>
-          </div>
-          <strong id="inspector-score-pill" class="score-chip">100/100</strong>
+      <div class="sheet-block">
+        <div class="subbar">
+          <span class="subbar-title">30-Tick Curve</span>
+          <span id="inspector-hover-readout" class="mono-meta">Hover chart to read tick</span>
         </div>
         <div id="inspector-metric-tabs" class="metric-tabs"></div>
         <canvas id="inspector-chart-canvas" class="inspector-chart-canvas" aria-label="Equipment 30-tick telemetry chart"></canvas>
       </div>
 
-      <div class="sheet-section">
-        <h3 class="subpanel-title">Active Alerts &amp; Forensic Evidence</h3>
-        <div id="inspector-alerts-list" class="inspector-alerts-list"></div>
+      <div class="sheet-block">
+        <span class="subbar-title">Active Alerts</span>
+        <div id="inspector-alerts-list" class="sheet-stack"></div>
       </div>
 
-      <div class="sheet-section">
-        <div class="subpanel-header">
-          <h3 class="subpanel-title">Linked SAP PM Work Orders</h3>
-          <span id="inspector-persona-chip" class="persona-chip">Rina Pratama</span>
+      <div class="sheet-block">
+        <div class="subbar">
+          <span class="subbar-title">SAP PM Work Orders</span>
+          <span id="inspector-persona-chip" class="persona-chip">Rina · K3</span>
         </div>
-        <div id="inspector-wo-list" class="inspector-wo-list"></div>
+        <div id="inspector-wo-list" class="sheet-stack"></div>
       </div>
     </div>
   </aside>
@@ -677,16 +593,15 @@
     <div id="rules-modal" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" tabindex="-1">
       <div class="sheet-header">
         <div>
-          <h2 id="rules-modal-title" class="sheet-title">Deterministic 18-Rule Guide (BIJIH001&ndash;BIJIH018)</h2>
-          <p class="sheet-meta">Every rule is transparent, offline-auditable, and mapped to SAP PM damage codes.</p>
+          <h2 id="rules-modal-title" class="sheet-title">18-Rule Reference (BIJIH001&ndash;BIJIH018)</h2>
         </div>
         <button id="btn-close-rules" class="icon-btn" type="button" aria-label="Close rules guide">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
             <path d="M5 5l10 10M15 5 5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
           </svg>
         </button>
       </div>
-      <input id="modal-rules-search" class="glass-input" type="search" placeholder="Filter rules by ID, category, or symptom..." aria-label="Filter rules">
+      <input id="modal-rules-search" class="ctrl-input" type="search" placeholder="Filter by rule ID, symptom, or SAP code..." aria-label="Filter rules">
       <div id="modal-rules-list" class="rules-grid modal-rules-scroll"></div>
     </div>
   </div>

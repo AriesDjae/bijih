@@ -323,8 +323,16 @@ func TestUIEndpointsAndSecurityHeaders(t *testing.T) {
 		}
 	}
 
-	// Verify /healthz and /readyz.
+	// Verify /favicon.ico returns 204 No Content with security headers (prevents browser 404 console error).
 	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	assertSecurityHeaders(t, rec.Result(), "/favicon.ico")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("GET /favicon.ico status = %d, want 204", rec.Code)
+	}
+
+	// Verify /healthz and /readyz.
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	assertSecurityHeaders(t, rec.Result(), "/healthz")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {

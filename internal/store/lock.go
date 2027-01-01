@@ -19,8 +19,12 @@ const (
 	tokenPrefix        = "token="
 )
 
-// renameLockFile allows deterministic cross-platform testing of unremovable stale locks.
-var renameLockFile = os.Rename
+// renameLockFile and openLockFile allow deterministic cross-platform testing of
+// unremovable stale locks and transient NTFS delete-pending permission errors.
+var (
+	renameLockFile = os.Rename
+	openLockFile   = os.OpenFile
+)
 
 // acquireLock creates an exclusive lockfile atomically using O_CREATE|O_EXCL,
 // writes a unique random owner token, retries with 5-15ms jittered backoff up
@@ -40,7 +44,7 @@ func acquireLock(lockPath string, timeout time.Duration) (func(), error) {
 
 	var lastErr error
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := openLockFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_, writeErr := f.Write(content)
 			closeErr := f.Close()
@@ -60,13 +64,24 @@ func acquireLock(lockPath string, timeout time.Duration) (func(), error) {
 				})
 			}, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
+		isExist := errors.Is(err, os.ErrExist)
+		// On Windows NTFS, opening a lockfile that another process just unlinked
+		// can transiently return ERROR_ACCESS_DENIED (os.ErrPermission) while in
+		// delete-pending state. Retry until the lock deadline before failing.
+		isTransientPerm := errors.Is(err, os.ErrPermission)
+		if !isExist && !isTransientPerm {
 			return nil, fmt.Errorf("acquire store lock %s: %w", lockPath, err)
 		}
 
-		reclaimed, reclaimErr := reclaimStaleLock(lockPath, token)
-		if reclaimErr != nil {
-			lastErr = reclaimErr
+		reclaimed := false
+		if isExist {
+			var reclaimErr error
+			reclaimed, reclaimErr = reclaimStaleLock(lockPath, token)
+			if reclaimErr != nil {
+				lastErr = reclaimErr
+			}
+		} else {
+			lastErr = err
 		}
 		if time.Now().After(deadline) {
 			if lastErr != nil {

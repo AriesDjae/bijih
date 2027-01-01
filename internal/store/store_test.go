@@ -519,3 +519,36 @@ func TestLockUnremovableStaleLockRespectsTimeout(t *testing.T) {
 		t.Fatalf("unexpected retry count %d in %v (possible busy-spin)", attempts, elapsed)
 	}
 }
+
+func TestLockRetriesTransientPermissionError(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), lockFileName)
+
+	origOpen := openLockFile
+	attempts := 0
+	openLockFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		attempts++
+		if attempts <= 2 {
+			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+		}
+		return origOpen(name, flag, perm)
+	}
+	t.Cleanup(func() { openLockFile = origOpen })
+
+	release, err := acquireLock(lockPath, time.Second)
+	if err != nil {
+		t.Fatalf("acquireLock failed despite transient permission error: %v", err)
+	}
+	defer release()
+	if attempts != 3 {
+		t.Fatalf("expected 3 attempts (2 transient ErrPermission + 1 success), got %d", attempts)
+	}
+
+	// Persistent ErrPermission must fail once the lock timeout expires, wrapping os.ErrPermission.
+	openLockFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+	}
+	_, err = acquireLock(filepath.Join(t.TempDir(), lockFileName), 60*time.Millisecond)
+	if err == nil || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("expected timeout error wrapping os.ErrPermission, got: %v", err)
+	}
+}
