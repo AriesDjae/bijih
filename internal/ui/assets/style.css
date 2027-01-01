@@ -25,6 +25,8 @@
   --copper: #e58a47;
   --copper-soft: rgba(229, 138, 71, 0.16);
   --copper-border: rgba(229, 138, 71, 0.42);
+  --btn-primary-bg: #e58a47;
+  --btn-primary-fg: #0c1016;
   --gold: #e6b84c;
 
   --ok: #30c47a;
@@ -78,6 +80,8 @@
   --copper: #c4621d;
   --copper-soft: rgba(196, 98, 29, 0.12);
   --copper-border: rgba(196, 98, 29, 0.36);
+  --btn-primary-bg: #a84f12;
+  --btn-primary-fg: #ffffff;
   --gold: #a67c00;
 
   --ok: #177a45;
@@ -394,8 +398,8 @@ body {
 }
 
 .btn-primary {
-  background: var(--copper);
-  color: #ffffff;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow: 0 4px 14px var(--copper-soft);
 }

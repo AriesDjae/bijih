@@ -81,38 +81,21 @@ func FormatHandover(run domain.ShiftRun) ([]byte, error) {
 	if totalAttention == 0 {
 		buf.WriteString("_All tracked equipment operated within normal limits._\n\n")
 	} else {
+		knownZones := make(map[domain.SiteZone]bool, len(stageOrder))
 		for _, stage := range stageOrder {
-			items := byZone[stage.zone]
-			if len(items) == 0 {
+			knownZones[stage.zone] = true
+			writeZoneAttentionSection(&buf, stage.label, byZone[stage.zone])
+		}
+		var otherItems []domain.AssetHealthSummary
+		for _, a := range run.Assets {
+			if a.Status == "HEALTHY" && a.AlertCount == 0 {
 				continue
 			}
-			fmt.Fprintf(&buf, "### %s\n\n", stage.label)
-			buf.WriteString("| Asset | Status | Alerts | Peak Readings | Summary |\n")
-			buf.WriteString("| --- | --- | ---: | --- | --- |\n")
-			for _, a := range items {
-				name := a.Asset.ID
-				if a.Asset.Name != "" && a.Asset.Name != a.Asset.ID {
-					name = fmt.Sprintf("`%s` (%s)", escapeMarkdownCell(a.Asset.ID), escapeMarkdownCell(a.Asset.Name))
-				} else {
-					name = fmt.Sprintf("`%s`", escapeMarkdownCell(a.Asset.ID))
-				}
-				summary := a.WorstAlertSummary
-				if summary == "" {
-					summary = a.WorstMetricLabel
-				}
-				if summary == "" {
-					summary = "-"
-				}
-				fmt.Fprintf(&buf, "| %s | **%s** | %d | %s | %s |\n",
-					name,
-					escapeMarkdownCell(a.Status),
-					a.AlertCount,
-					escapeMarkdownCell(formatPeakReadings(a)),
-					escapeMarkdownCell(summary),
-				)
+			if !knownZones[a.Asset.Zone] {
+				otherItems = append(otherItems, a)
 			}
-			buf.WriteString("\n")
 		}
+		writeZoneAttentionSection(&buf, "Other / Unassigned Units", otherItems)
 	}
 
 	// Copper & Gold production summary in human units with exact integer audit note.
@@ -200,6 +183,36 @@ func FormatHandover(run domain.ShiftRun) ([]byte, error) {
 	}
 	buf.WriteString("\n")
 	return buf.Bytes(), nil
+}
+
+func writeZoneAttentionSection(buf *bytes.Buffer, heading string, items []domain.AssetHealthSummary) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(buf, "### %s\n\n", heading)
+	buf.WriteString("| Asset | Status | Alerts | Peak Readings | Summary |\n")
+	buf.WriteString("| --- | --- | ---: | --- | --- |\n")
+	for _, a := range items {
+		name := fmt.Sprintf("`%s`", escapeMarkdownCell(a.Asset.ID))
+		if a.Asset.Name != "" && a.Asset.Name != a.Asset.ID {
+			name = fmt.Sprintf("`%s` (%s)", escapeMarkdownCell(a.Asset.ID), escapeMarkdownCell(a.Asset.Name))
+		}
+		summary := a.WorstAlertSummary
+		if summary == "" {
+			summary = a.WorstMetricLabel
+		}
+		if summary == "" {
+			summary = "-"
+		}
+		fmt.Fprintf(buf, "| %s | **%s** | %d | %s | %s |\n",
+			name,
+			escapeMarkdownCell(a.Status),
+			a.AlertCount,
+			escapeMarkdownCell(formatPeakReadings(a)),
+			escapeMarkdownCell(summary),
+		)
+	}
+	buf.WriteString("\n")
 }
 
 func formatPeakReadings(a domain.AssetHealthSummary) string {

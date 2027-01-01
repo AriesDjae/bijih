@@ -117,6 +117,7 @@ type Gateway struct {
 	sapDLQ     atomic.Uint64
 
 	subMu     sync.RWMutex
+	subClosed bool
 	nextSubID uint64
 	subs      map[uint64]chan LiveEvent
 
@@ -231,9 +232,15 @@ func (g *Gateway) snapshotLocked() LiveState {
 }
 
 // Subscribe registers a non-blocking SSE event listener channel and returns an idempotent unsubscribe function.
+// If the gateway is already closed, Subscribe returns a pre-closed channel and a no-op unsubscribe function.
 func (g *Gateway) Subscribe() (<-chan LiveEvent, func()) {
 	ch := make(chan LiveEvent, subChannelBuf)
 	g.subMu.Lock()
+	if g.subClosed {
+		g.subMu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
 	g.nextSubID++
 	id := g.nextSubID
 	g.subs[id] = ch
@@ -271,11 +278,13 @@ func (g *Gateway) EmitEvent(ev LiveEvent) {
 	g.logger.Info("gateway event", "type", ev.Type, "headline", ev.Headline, "detail", ev.Detail)
 
 	g.subMu.RLock()
-	for _, ch := range g.subs {
-		select {
-		case ch <- ev:
-		default:
-			// Drop on full channel so slow subscribers never stall ingestion.
+	if !g.subClosed {
+		for _, ch := range g.subs {
+			select {
+			case ch <- ev:
+			default:
+				// Drop on full channel so slow subscribers never stall ingestion.
+			}
 		}
 	}
 	g.subMu.RUnlock()
@@ -818,22 +827,31 @@ func (g *Gateway) SendLiveBurst(scenario sim.Scenario, seed int64) (LiveState, e
 	return g.IngestFrames(ds.Frames)
 }
 
-// Close stops the live simulator goroutine and closes the underlying WAL spool cleanly.
+// Close stops the live simulator goroutine, closes the underlying WAL spool, and closes all active SSE subscribers.
 func (g *Gateway) Close() error {
 	g.simMu.Lock()
 	g.stopLiveSimLocked()
 	g.simMu.Unlock()
 
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.closed {
-		return nil
-	}
+	alreadyClosed := g.closed
 	g.closed = true
-	if g.sp != nil {
-		return g.sp.Close()
+	var closeErr error
+	if !alreadyClosed && g.sp != nil {
+		closeErr = g.sp.Close()
 	}
-	return nil
+	g.mu.Unlock()
+
+	g.subMu.Lock()
+	if !g.subClosed {
+		g.subClosed = true
+		for id, ch := range g.subs {
+			delete(g.subs, id)
+			close(ch)
+		}
+	}
+	g.subMu.Unlock()
+	return closeErr
 }
 
 func (g *Gateway) appendHQFrameLocked(f domain.TelemetryFrame, key string) {

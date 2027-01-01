@@ -152,6 +152,12 @@
     runs: [],
     currentRunId: '',
     currentRun: null,
+    loadRunSeq: 0,
+    syncRunsSeq: 0,
+    softRefreshSeq: 0,
+    syncRunsTimer: 0,
+    softRefreshTimer: 0,
+    burstSeed: 42,
     rules: [],
     personaKey: 'k3_supervisor',
     decisionView: 'action',
@@ -268,6 +274,7 @@
     decisionSection: document.getElementById('decision-section'),
     activePersonaLabel: document.getElementById('active-persona-label'),
     subSegButtons: Array.from(document.querySelectorAll('.sub-seg-btn')),
+    btnViewMatrix: document.getElementById('btn-view-matrix'),
     filterZone: document.getElementById('filter-zone'),
     filterSearch: document.getElementById('filter-search'),
     actionCardsGrid: document.getElementById('action-cards-grid'),
@@ -682,10 +689,70 @@
     el.btnDeleteRun.classList.toggle('hidden', !canDelete);
   }
 
+  async function syncRunsSelectorOnly() {
+    const seq = ++state.syncRunsSeq;
+    const runs = await apiFetch('/api/runs');
+    if (seq !== state.syncRunsSeq) return;
+    state.runs = Array.isArray(runs) ? runs : [];
+    renderRunSelectors();
+    if (state.currentRunId && state.runs.some((r) => r.run_id === state.currentRunId)) {
+      el.runSelect.value = state.currentRunId;
+    }
+    updateDeleteButtonVisibility();
+  }
+
+  function scheduleSyncRunsSelector() {
+    if (state.syncRunsTimer) return;
+    state.syncRunsTimer = window.setTimeout(() => {
+      state.syncRunsTimer = 0;
+      syncRunsSelectorOnly().catch(() => {});
+    }, 600);
+  }
+
+  function scheduleSoftRefreshLiveRun() {
+    if (state.currentRunId !== 'live-gateway') return;
+    if (state.softRefreshTimer) return;
+    state.softRefreshTimer = window.setTimeout(() => {
+      state.softRefreshTimer = 0;
+      softRefreshLiveRun().catch(() => {});
+    }, 300);
+  }
+
+  async function softRefreshLiveRun() {
+    if (state.currentRunId !== 'live-gateway') return;
+    const seq = ++state.softRefreshSeq;
+    const loadSeq = state.loadRunSeq;
+    const run = await apiFetch('/api/runs/live-gateway');
+    if (seq !== state.softRefreshSeq || loadSeq !== state.loadRunSeq || state.currentRunId !== 'live-gateway') {
+      return;
+    }
+    state.currentRun = run;
+    const active = document.activeElement;
+    const decisionFocused = Boolean(
+      active && el.decisionSection && el.decisionSection.contains(active) &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')
+    );
+    renderOverview(run, { skipDecisionQueue: decisionFocused });
+    updateNavBadges(run);
+    if (state.inspectorOpen && state.inspectorAssetId) {
+      const inspectorFocused = Boolean(
+        active && el.inspectorSheet && el.inspectorSheet.contains(active) &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
+      );
+      if (!inspectorFocused) {
+        renderInspectorContent(state.inspectorAssetId);
+      } else {
+        drawInspectorChart();
+      }
+    }
+  }
+
   async function loadRun(runId) {
     if (!runId) return;
     stopShiftReplay();
+    const seq = ++state.loadRunSeq;
     const run = await apiFetch('/api/runs/' + encodeURIComponent(runId));
+    if (seq !== state.loadRunSeq) return;
     state.currentRunId = run.run_id;
     state.currentRun = run;
     state.tamperedSeq = 0;
@@ -696,7 +763,13 @@
     syncWhatIfFromRun(run);
     prepareReplayTicksFromRun(run);
     renderOverview(run);
-    renderBalanceFromWhatIf();
+    renderBalanceFromWhatIf(
+      run.reconciliation || undefined,
+      run.reconciliation && run.verdict ? run.verdict.estimated_impact_usd : undefined,
+      run.reconciliation
+        ? 'Showing exact shift mass balance from Go math/big engine. Drag sliders to explore What-If scenarios.'
+        : 'No shift assay attached — exploring interactive What-If sandbox.'
+    );
     renderAuditSection(run);
     updateNavBadges(run);
     if (state.inspectorOpen && state.inspectorAssetId) {
@@ -746,7 +819,8 @@
 
   /* ==================== WORKSPACE 1: OVERVIEW ==================== */
 
-  function renderOverview(run) {
+  function renderOverview(run, opts) {
+    const o = opts || {};
     const verdict = run.verdict || {
       level: run.health_score >= 85 ? 'SAFE' : (run.health_score >= 60 ? 'ATTENTION' : 'CRITICAL'),
       headline: run.health_score >= 85 ? 'All monitored units are operating safely.' : 'Operational anomalies require supervisor review.',
@@ -786,6 +860,9 @@
 
     // 4-Card KPI Strip
     const assets = Array.isArray(run.assets) ? run.assets : [];
+    if (el.btnViewMatrix) {
+      el.btnViewMatrix.textContent = 'All ' + assets.length + ' Units';
+    }
     const healthyCount = assets.filter((a) => a.status === 'HEALTHY').length;
     const critAssetCount = assets.filter((a) => a.status === 'CRITICAL').length;
     el.kpiAssetsVal.textContent = healthyCount + ' / ' + assets.length + ' ready';
@@ -821,16 +898,34 @@
       (ing.corrupt_frames_truncated || 0) + ' crash tail fixed · ' + fmtBytes(ing.wal_bytes || 0);
 
     renderProcessFlow(run);
-    renderDecisionQueue(run);
+    if (!o.skipDecisionQueue) {
+      renderDecisionQueue(run);
+    }
     drawFlowConduit();
   }
 
   function renderProcessFlow(run) {
     clearEl(el.stageGrid);
     const assets = Array.isArray(run.assets) ? run.assets : [];
+    const knownZones = new Set(STAGES.map((s) => s.zone));
+    const stagesToRender = STAGES.map((stage) => ({
+      zone: stage.zone,
+      label: stage.label,
+      desc: stage.desc,
+      stageAssets: assets.filter((a) => a.asset && a.asset.zone === stage.zone)
+    }));
+    const otherAssets = assets.filter((a) => a.asset && !knownZones.has(a.asset.zone));
+    if (otherAssets.length > 0) {
+      stagesToRender.push({
+        zone: 'other',
+        label: 'Other / Unassigned Units',
+        desc: 'Custom uploaded or unzoned equipment',
+        stageAssets: otherAssets
+      });
+    }
 
-    for (const stage of STAGES) {
-      const stageAssets = assets.filter((a) => a.asset && a.asset.zone === stage.zone);
+    for (const stage of stagesToRender) {
+      const stageAssets = stage.stageAssets;
       const hasCrit = stageAssets.some((a) => a.status === 'CRITICAL');
       const hasWarn = stageAssets.some((a) => a.status === 'WARNING' || a.status === 'STALE');
       const tone = hasCrit ? 'crit' : (hasWarn ? 'warn' : 'ok');
@@ -872,8 +967,8 @@
 
   function buildUnitPillMetric(summary) {
     if (summary.status !== 'HEALTHY') {
-      if (summary.worst_metric_label) return summary.worst_metric_label;
       if (summary.worst_alert_summary) return summary.worst_alert_summary;
+      if (summary.worst_metric_label) return summary.worst_metric_label;
     }
     if (summary.peak_matte_temp_c !== undefined) {
       return 'Healthy · Matte ' + summary.peak_matte_temp_c.toFixed(0) + ' C';
@@ -1152,14 +1247,27 @@
 
       if (updated.status === 'DELIVERING') {
         toast('Delivering ' + wo.id + ' to Mock SAP S/4HANA OData...', 'info');
-      } else if (updated.status === 'DISPATCHED') {
-        toast('Dispatched ' + wo.id + ' -> ' + (updated.external_erp_order_id || 'SAP PM'), 'ok');
-      } else if (updated.status === 'FAILED_DLQ') {
-        toast(wo.id + ' moved to DLQ after SAP retries exhausted.', 'crit');
+        if (state.currentRun && state.currentRun.run_id === runId && Array.isArray(state.currentRun.work_orders)) {
+          const idx = state.currentRun.work_orders.findIndex((item) => item.id === updated.id);
+          if (idx >= 0) {
+            state.currentRun.work_orders[idx] = updated;
+          }
+          renderDecisionQueue(state.currentRun);
+          updateNavBadges(state.currentRun);
+          if (state.inspectorOpen && state.inspectorAssetId) {
+            renderInspectorContent(state.inspectorAssetId);
+          }
+        }
       } else {
-        toast(wo.id + ' updated to ' + updated.status + '.', 'ok');
+        if (updated.status === 'DISPATCHED') {
+          toast('Dispatched ' + wo.id + ' -> ' + (updated.external_erp_order_id || 'SAP PM'), 'ok');
+        } else if (updated.status === 'FAILED_DLQ') {
+          toast(wo.id + ' moved to DLQ after SAP retries exhausted.', 'crit');
+        } else {
+          toast(wo.id + ' updated to ' + updated.status + '.', 'ok');
+        }
+        await loadRun(runId);
       }
-      await loadRun(runId);
     } catch (err) {
       toast(err.message || 'Work order action failed', 'crit');
     } finally {
@@ -1176,7 +1284,7 @@
     const assets = (run.assets || []).filter((s) => {
       if (zf !== 'all' && s.asset.zone !== zf) return false;
       if (!q) return true;
-      return (s.asset.id + ' ' + s.asset.name + ' ' + s.asset.zone + ' ' + (s.worst_metric_label || '')).toLowerCase().includes(q);
+      return (s.asset.id + ' ' + s.asset.name + ' ' + s.asset.zone + ' ' + (s.worst_alert_summary || '') + ' ' + (s.worst_metric_label || '')).toLowerCase().includes(q);
     });
 
     for (const s of assets) {
@@ -1197,7 +1305,7 @@
         h('td', { text: zoneLabel(s.asset.zone) }),
         h('td', null, [h('span', { className: 'status-pill', dataset: { tone: severityTone(s.status) }, text: s.status })]),
         h('td', { text: s.health_score + '/100' }),
-        h('td', { text: s.worst_metric_label || 'Nominal' }),
+        h('td', { text: s.worst_alert_summary || s.worst_metric_label || 'Nominal' }),
         h('td', { text: latestParts.join(' · ') || (s.frames_seen + ' ticks') }),
         h('td', { text: String(s.alert_count || 0) })
       ]);
@@ -1313,7 +1421,7 @@
       if (!state.inspectorOpen && finalX > 40) {
         el.inspectorSheet.classList.add('hidden');
         el.inspectorBackdrop.classList.add('hidden');
-        if (state.inspectorOpener && typeof state.inspectorOpener.focus === 'function') {
+        if (state.inspectorOpener && state.inspectorOpener.isConnected && typeof state.inspectorOpener.focus === 'function') {
           state.inspectorOpener.focus();
         }
       }
@@ -1426,8 +1534,8 @@
     ].filter(Boolean).join(' · ');
     el.inspectorScorePill.textContent = (summary ? summary.health_score : 100) + '/100';
 
-    if (summary && status !== 'HEALTHY' && (summary.worst_metric_label || summary.worst_alert_summary)) {
-      el.inspectorPeakBanner.textContent = 'Peak Anomaly: ' + (summary.worst_metric_label || summary.worst_alert_summary);
+    if (summary && status !== 'HEALTHY' && (summary.worst_alert_summary || summary.worst_metric_label)) {
+      el.inspectorPeakBanner.textContent = 'Peak Anomaly: ' + (summary.worst_alert_summary || summary.worst_metric_label);
       el.inspectorPeakBanner.dataset.tone = status === 'CRITICAL' ? 'crit' : 'warn';
       el.inspectorPeakBanner.classList.remove('hidden');
     } else {
@@ -1500,7 +1608,10 @@
 
   function pickDefaultInspectorMetric(summary, available) {
     if (!available.length) return '';
-    const worst = (summary && summary.worst_metric_label ? summary.worst_metric_label : '').toLowerCase();
+    const worst = [
+      summary && summary.worst_alert_summary ? summary.worst_alert_summary : '',
+      summary && summary.worst_metric_label ? summary.worst_metric_label : ''
+    ].join(' ').toLowerCase();
     if (worst.includes('coolant') && available.some((m) => m.key === 'coolant_temp_c')) return 'coolant_temp_c';
     if (worst.includes('so2') && available.some((m) => m.key === 'so2_ppm')) return 'so2_ppm';
     if (worst.includes('matte') && available.some((m) => m.key === 'matte_temp_c')) return 'matte_temp_c';
@@ -1727,14 +1838,20 @@
       if (e.type === 'sim_state' || e.type === 'chaos_state' || e.type === 'wal_flushed' || e.type === 'torn_wal_recovered' || e.type === 'burst') {
         refreshLiveState();
       }
-      if (e.type === 'sap_delivered' || e.type === 'sap_dlq' || e.type === 'sap_retry') {
+      if (e.type === 'sap_retry') {
         refreshLiveState();
-        if (state.currentRunId) {
+      }
+      if (e.type === 'sap_delivered' || e.type === 'sap_dlq') {
+        refreshLiveState();
+        if (state.currentRunId && data && data.data && data.data.run_id === state.currentRunId) {
           loadRun(state.currentRunId).catch(() => {});
         }
       }
       if (e.type === 'alert' || e.type === 'wal_flushed' || e.type === 'burst') {
-        refreshRunsList(state.currentRunId).catch(() => {});
+        scheduleSyncRunsSelector();
+        if (state.currentRunId === 'live-gateway') {
+          scheduleSoftRefreshLiveRun();
+        }
       }
     };
 
@@ -1933,13 +2050,16 @@
     }
     const timestamps = Array.from(byTs.keys()).sort();
     const allAlerts = Array.isArray(run.alerts) ? run.alerts : [];
-    state.replayTicks = timestamps.map((ts, idx) => ({
-      tick: idx + 1,
-      total: timestamps.length,
-      timestamp: ts,
-      readings: byTs.get(ts),
-      alerts: allAlerts.filter((a) => !a.timestamp || a.timestamp <= ts)
-    }));
+    state.replayTicks = timestamps.map((ts, idx) => {
+      const isLast = idx === timestamps.length - 1;
+      return {
+        tick: idx + 1,
+        total: timestamps.length,
+        timestamp: ts,
+        readings: byTs.get(ts),
+        alerts: allAlerts.filter((a) => isLast || !a.timestamp || a.timestamp <= ts)
+      };
+    });
     state.replayIndex = Math.max(0, state.replayTicks.length - 1);
     state.scrubberProgress = state.replayTicks.length > 1 ? 1 : 0;
     renderReplayFrame(state.replayIndex);
@@ -2180,11 +2300,19 @@
       state.whatIf.cuGradePct = Number(cuGrade.toFixed(2));
       state.whatIf.auGradeGt = Number(auGrade.toFixed(2));
       state.whatIf.beltVarPct = Number((Math.min(10, Math.abs(rec.haulage_variance_bps || 0) / 100)).toFixed(1));
-      state.whatIf.cuRecPct = Number(Math.max(70, Math.min(95, (rec.cu_recovery_bps || 8850) / 100)).toFixed(1));
-      state.whatIf.closureGapPct = Number(Math.min(8, (rec.closure_error_bps || 20) / 100).toFixed(1));
-      state.whatIf.smeltRecPct = Number(Math.max(88, Math.min(99.5, (rec.smelter_recovery_bps || 9720) / 100)).toFixed(1));
+      state.whatIf.cuRecPct = Number(Math.max(70, Math.min(95, (rec.cu_recovery_bps !== undefined && rec.cu_recovery_bps !== null ? rec.cu_recovery_bps : 8850) / 100)).toFixed(1));
+      state.whatIf.closureGapPct = Number(Math.min(8, (rec.closure_error_bps !== undefined && rec.closure_error_bps !== null ? rec.closure_error_bps : 20) / 100).toFixed(1));
+      state.whatIf.smeltRecPct = Number(Math.max(88, Math.min(99.5, (rec.smelter_recovery_bps !== undefined && rec.smelter_recovery_bps !== null ? rec.smelter_recovery_bps : 9720) / 100)).toFixed(1));
       state.sankeyLastReport = rec;
     } else {
+      state.whatIf.pitWetKg = 108000000;
+      state.whatIf.moisturePct = 4.5;
+      state.whatIf.cuGradePct = 0.58;
+      state.whatIf.auGradeGt = 0.45;
+      state.whatIf.beltVarPct = 0.4;
+      state.whatIf.cuRecPct = 88.5;
+      state.whatIf.closureGapPct = 0.2;
+      state.whatIf.smeltRecPct = 97.2;
       state.sankeyLastReport = null;
     }
     syncSlidersToState();
@@ -2237,8 +2365,9 @@
     const smelterCathodeCuKg = Math.round((concCuMg * (w.smeltRecPct / 100)) / 1e6);
 
     const feedAuPPB = Math.round(w.auGradeGt * 1000);
-    const concAuPPB = Math.round(feedAuPPB * 41);
     const feedAuUg = feedDryKg * feedAuPPB;
+    const auRecRatio = Math.max(0.50, Math.min(0.92, (w.cuRecPct / 100) * 0.90));
+    const concAuPPB = concDryKg > 0 ? Math.round((feedAuUg * auRecRatio) / concDryKg) : 0;
     const concAuUg = concDryKg * concAuPPB;
     const tailAuTargetUg = Math.max(0, feedAuUg * Math.max(0, 1 - w.closureGapPct / 100) - concAuUg);
     const tailAuPPB = Math.max(0, Math.round(tailAuTargetUg / tailDryKg));
@@ -2390,7 +2519,8 @@
     const concCuT = (rep.concentrate_cu_mg || 0) / 1e9;
     const tailCuT = (rep.tailing_cu_mg || 0) / 1e9;
     const unaccCuT = Math.abs(rep.unaccounted_cu_mg || 0) / 1e9;
-    const cathodeCuT = concCuT * ((rep.smelter_recovery_bps || 9700) / 10000);
+    const smelterRecBps = (rep.smelter_recovery_bps !== undefined && rep.smelter_recovery_bps !== null ? rep.smelter_recovery_bps : 0);
+    const cathodeCuT = concCuT * (smelterRecBps / 10000);
     const feedAuKg = (rep.feed_au_ug || 0) / 1e9;
     const concAuKg = (rep.concentrate_au_ug || 0) / 1e9;
 
@@ -2563,15 +2693,15 @@
       el.diffCloseDelta.textContent = (diff.closure_delta_bps > 0 ? '+' : '') + fmtPct(diff.closure_delta_bps);
       el.diffCloseDelta.dataset.tone = diff.closure_delta_bps > 0 ? 'crit' : (diff.closure_delta_bps < 0 ? 'ok' : '');
 
-      renderDiffIssueList(el.diffNewList, diff.new_alerts || [], 'No new alerts introduced in candidate shift.');
-      renderDiffIssueList(el.diffResolvedList, diff.resolved_alerts || [], 'No baseline alerts resolved in candidate shift.');
+      renderDiffIssueList(el.diffNewList, diff.new_alerts || [], 'No new alerts introduced in candidate shift.', state.diffCandId);
+      renderDiffIssueList(el.diffResolvedList, diff.resolved_alerts || [], 'No baseline alerts resolved in candidate shift.', state.diffBaseId);
     } catch (err) {
       el.diffVerdictBanner.dataset.tone = 'crit';
       el.diffVerdictBanner.textContent = 'Comparison failed: ' + err.message;
     }
   }
 
-  function renderDiffIssueList(container, list, emptyMsg) {
+  function renderDiffIssueList(container, list, emptyMsg, targetRunId) {
     clearEl(container);
     if (list.length === 0) {
       container.appendChild(h('div', { className: 'empty-state', text: emptyMsg }));
@@ -2581,11 +2711,19 @@
       container.appendChild(h('button', {
         type: 'button',
         className: 'issue-chip-btn',
-        onClick: (e) => {
-          if (state.currentRun && findAssetSummary(state.currentRun, a.asset_id)) {
-            openInspector(a.asset_id, e.currentTarget);
-          } else {
-            toast('Switch active shift to inspect ' + a.asset_id + ' telemetry.', 'info');
+        onClick: async (e) => {
+          const btn = e.currentTarget;
+          try {
+            if (targetRunId && targetRunId !== state.currentRunId) {
+              await loadRun(targetRunId);
+            }
+            if (state.currentRun && findAssetSummary(state.currentRun, a.asset_id)) {
+              openInspector(a.asset_id, btn);
+            } else {
+              toast('No per-unit telemetry curve available for ' + a.asset_id + ' in this shift.', 'info');
+            }
+          } catch (err) {
+            toast('Failed to load shift ' + targetRunId + ': ' + err.message, 'crit');
           }
         }
       }, [
@@ -2786,11 +2924,24 @@
       const open = el.glossaryStrip.classList.toggle('hidden') === false;
       el.btnToggleGlossary.setAttribute('aria-expanded', open ? 'true' : 'false');
     });
-    el.subSegButtons.forEach((btn) => {
+    el.subSegButtons.forEach((btn, idx) => {
       btn.addEventListener('click', () => {
         state.decisionView = btn.dataset.view;
-        el.subSegButtons.forEach((b) => b.classList.toggle('is-active', b === btn));
+        el.subSegButtons.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
         if (state.currentRun) renderDecisionQueue(state.currentRun);
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          const next = el.subSegButtons[(idx + dir + el.subSegButtons.length) % el.subSegButtons.length];
+          next.focus();
+          next.click();
+        }
       });
     });
     el.filterZone.addEventListener('change', () => {
@@ -2834,7 +2985,7 @@
         });
         applyLiveState(st);
         toast('Injected real fault frame: ' + el.liveFaultSelect.value, 'warn');
-        await refreshRunsList(state.currentRunId);
+        await syncRunsSelectorOnly();
       } catch (err) {
         toast('Fault inject failed: ' + err.message, 'crit');
       } finally {
@@ -2883,7 +3034,7 @@
         });
         applyLiveState(res.state);
         toast('Flushed edge WAL buffer with idempotent deduplication.', 'ok');
-        await refreshRunsList(state.currentRunId);
+        await syncRunsSelectorOnly();
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -2894,11 +3045,11 @@
         const res = await apiFetch('/api/live/chaos', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'send_burst', scenario: el.liveSimScenario.value, seed: 42 })
+          body: JSON.stringify({ action: 'send_burst', scenario: el.liveSimScenario.value, seed: state.burstSeed++ })
         });
         applyLiveState(res.state);
         toast('Sent 5-tick live burst through WAL gateway.', 'ok');
-        await refreshRunsList(state.currentRunId);
+        await syncRunsSelectorOnly();
       } catch (err) {
         toast(err.message, 'crit');
       }
@@ -3011,7 +3162,13 @@
     el.btnWhatifReset.addEventListener('click', () => {
       if (state.currentRun) {
         syncWhatIfFromRun(state.currentRun);
-        renderBalanceFromWhatIf(state.currentRun.reconciliation || undefined);
+        renderBalanceFromWhatIf(
+          state.currentRun.reconciliation || undefined,
+          state.currentRun.reconciliation && state.currentRun.verdict ? state.currentRun.verdict.estimated_impact_usd : undefined,
+          state.currentRun.reconciliation
+            ? 'Showing exact shift mass balance from Go math/big engine. Drag sliders to explore What-If scenarios.'
+            : 'No shift assay attached — exploring interactive What-If sandbox.'
+        );
         toast('Reset sliders to active shift values.', 'info');
       }
     });
@@ -3109,6 +3266,8 @@
       if (state.liveSource) state.liveSource.close();
       stopShiftReplay();
       if (state.conduitRaf) cancelAnimationFrame(state.conduitRaf);
+      if (state.syncRunsTimer) clearTimeout(state.syncRunsTimer);
+      if (state.softRefreshTimer) clearTimeout(state.softRefreshTimer);
     });
   }
 

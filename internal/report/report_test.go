@@ -682,3 +682,84 @@ func TestFormatTextAndMarkdownRenderVerdictGoldAndDMT(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatHandoverIncludesCustomZoneAssets(t *testing.T) {
+	ts := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
+	run := domain.ShiftRun{
+		RunID:       "custom-zone-run",
+		ShiftID:     "SHIFT-CUSTOM-01",
+		Scenario:    "upload_csv",
+		CreatedAt:   ts,
+		HealthScore: 55,
+		Assets: []domain.AssetHealthSummary{
+			{
+				Asset: domain.Asset{
+					ID:   "HT-999-X",
+					Name: "HT-999-X",
+					Kind: domain.AssetHaulTruck,
+					Zone: domain.SiteZone("north_bench"),
+				},
+				FramesSeen:        2,
+				LastSeen:          ts,
+				Status:            "CRITICAL",
+				HealthScore:       60,
+				AlertCount:        1,
+				CriticalAlerts:    1,
+				PeakCoolantTempC:  domain.Float64Ptr(112.0),
+				WorstAlertSummary: "Engine coolant 112.0 C",
+			},
+			{
+				Asset: domain.Asset{
+					ID:   "PUMP-AUX-01",
+					Name: "Tailings Booster Pump 01",
+					Kind: domain.AssetKind("pump"),
+					Zone: "",
+				},
+				FramesSeen:        2,
+				LastSeen:          ts,
+				Status:            "WARNING",
+				HealthScore:       85,
+				AlertCount:        1,
+				PeakVibrationMmS:  domain.Float64Ptr(8.5),
+				WorstAlertSummary: "Bearing vibration 8.5 mm/s",
+			},
+		},
+		Alerts: []domain.Alert{
+			{
+				ID:       "ALT-1",
+				RuleID:   "BIJIH006",
+				Severity: domain.SeverityCritical,
+				AssetID:  "HT-999-X",
+				Zone:     domain.SiteZone("north_bench"),
+				Message:  "Coolant runaway",
+			},
+			{
+				ID:       "ALT-2",
+				RuleID:   "BIJIH005",
+				Severity: domain.SeverityHigh,
+				AssetID:  "PUMP-AUX-01",
+				Zone:     "",
+				Message:  "High vibration",
+			},
+		},
+		AuditChainValid: true,
+	}
+
+	out, err := FormatHandover(run)
+	if err != nil {
+		t.Fatalf("FormatHandover failed: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"## Equipment Needing Attention",
+		"Other / Unassigned Units",
+		"HT-999-X",
+		"112.0",
+		"PUMP-AUX-01",
+		"8.5",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("FormatHandover missing %q\nOutput:\n%s", want, s)
+		}
+	}
+}

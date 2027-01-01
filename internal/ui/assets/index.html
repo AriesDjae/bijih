@@ -187,10 +187,10 @@
 
         <div class="filter-bar">
           <div class="sub-segmented" role="tablist" aria-label="Decision Queue Views">
-            <button class="sub-seg-btn is-active" type="button" data-view="action">Needs Action</button>
-            <button class="sub-seg-btn" type="button" data-view="issues">All Issues</button>
-            <button class="sub-seg-btn" type="button" data-view="tickets">Maintenance Queue</button>
-            <button class="sub-seg-btn" type="button" data-view="matrix">All 13 Units</button>
+            <button class="sub-seg-btn is-active" type="button" role="tab" aria-selected="true" data-view="action">Needs Action</button>
+            <button class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="issues">All Issues</button>
+            <button class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="tickets">Maintenance Queue</button>
+            <button id="btn-view-matrix" class="sub-seg-btn" type="button" role="tab" aria-selected="false" data-view="matrix">All 13 Units</button>
           </div>
 
           <div class="filter-inputs">

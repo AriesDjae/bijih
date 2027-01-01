@@ -407,3 +407,81 @@ func TestGatewayDuplicatesDroppedPreservedAcrossTornWAL(t *testing.T) {
 		t.Fatalf("expected accumulated DuplicatesDropped=6 after post-torn replay, got %d", afterDup.DuplicatesDropped)
 	}
 }
+
+func TestGatewayCloseClosesSubscribers(t *testing.T) {
+	gw, _, _, _ := newTestGateway(t)
+	ch1, unsub1 := gw.Subscribe()
+	ch2, unsub2 := gw.Subscribe()
+	defer unsub1()
+	defer unsub2()
+
+	if err := gw.Close(); err != nil {
+		t.Fatalf("gw.Close: %v", err)
+	}
+
+	for idx, ch := range []<-chan LiveEvent{ch1, ch2} {
+		select {
+		case _, open := <-ch:
+			if open {
+				t.Fatalf("subscriber %d received event instead of closed channel", idx+1)
+			}
+		case <-time.After(300 * time.Millisecond):
+			t.Fatalf("subscriber %d channel did not close on gw.Close()", idx+1)
+		}
+	}
+
+	// Idempotent unsubscribe after Close must not panic.
+	unsub1()
+	unsub2()
+}
+
+func TestConcurrentGatewayIngestAndEmitEventNoDeadlock(t *testing.T) {
+	gw, _, _, _ := newTestGateway(t)
+	ch, unsub := gw.Subscribe()
+	defer unsub()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 10; i++ {
+				_, _ = gw.SendLiveBurst(sim.ScenarioNominal, int64(100+i))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				gw.EmitEvent(LiveEvent{Type: "sap_retry", Headline: "retry"})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				_ = gw.State()
+			}
+		}()
+		wg.Wait()
+	}()
+
+	// Drain subscriber concurrently so it stays active.
+	drainStop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-ch:
+			case <-drainStop:
+				return
+			}
+		}
+	}()
+	defer close(drainStop)
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("deadlock or stall in concurrent gateway ingest and EmitEvent")
+	}
+}
