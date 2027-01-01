@@ -2,8 +2,7 @@ package erp
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,7 +14,22 @@ import (
 	"github.com/AriesDjae/bijih/internal/rules"
 )
 
-const systemActor = "bijih-engine"
+const (
+	systemActor        = "bijih-engine"
+	maxDeliveryAttempt = 3
+)
+
+var backoffBase = 150 * time.Millisecond
+
+// DeliveryProgress reports each SAP PM OData delivery attempt from DispatchToSAP or ReplayDLQ.
+type DeliveryProgress struct {
+	OrderID            string                 `json:"order_id"`
+	Attempt            int                    `json:"attempt"`
+	MaxAttempts        int                    `json:"max_attempts"`
+	Status             domain.WorkOrderStatus `json:"status"`
+	Error              string                 `json:"error,omitempty"`
+	ExternalERPOrderID string                 `json:"external_erp_order_id,omitempty"`
+}
 
 // Outbox manages SAP PM-style maintenance work orders with human-in-the-loop
 // state transitions and an immutable SHA-256 hash-chained audit trail.
@@ -122,12 +136,14 @@ func (o *Outbox) SyncFromAlerts(alerts []domain.Alert, now time.Time) []domain.W
 	return created
 }
 
-// Approve transitions a work order from DRAFT to APPROVED and assigns a deterministic SAP PM order ID.
-func (o *Outbox) Approve(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+// ApproveWithRole transitions a work order from DRAFT to APPROVED without fabricating
+// an ExternalERPOrderID; the SAP PM order ID is only assigned after confirmed OData delivery.
+func (o *Outbox) ApproveWithRole(orderID, actor, role, note string, now time.Time) (domain.WorkOrder, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		return domain.WorkOrder{}, errors.New("actor is required to approve work order")
 	}
+	role = strings.TrimSpace(role)
 	note = strings.TrimSpace(note)
 
 	o.mu.Lock()
@@ -144,8 +160,8 @@ func (o *Outbox) Approve(orderID, actor, note string, now time.Time) (domain.Wor
 	ts := now.UTC()
 	wo.Status = domain.WorkOrderApproved
 	wo.ApprovedBy = actor
+	wo.ApproverRole = role
 	wo.DecisionNote = note
-	wo.ExternalERPOrderID = buildExternalERPOrderID(wo.ID)
 	wo.UpdatedAt = ts
 	o.orders[wo.ID] = wo
 
@@ -154,18 +170,24 @@ func (o *Outbox) Approve(orderID, actor, note string, now time.Time) (domain.Wor
 		actor,
 		"WORK_ORDER_APPROVED",
 		wo.ID,
-		formatTransitionDetail(domain.WorkOrderDraft, domain.WorkOrderApproved, wo.ExternalERPOrderID, note),
+		formatTransitionDetail(domain.WorkOrderDraft, domain.WorkOrderApproved, wo.ExternalERPOrderID, role, note),
 	)
 	return wo, nil
 }
 
-// Dispatch transitions a work order from APPROVED to DISPATCHED.
-func (o *Outbox) Dispatch(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+// Approve transitions a work order from DRAFT to APPROVED.
+func (o *Outbox) Approve(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return o.ApproveWithRole(orderID, actor, "", note, now)
+}
+
+// MarkDelivering transitions a work order from APPROVED or FAILED_DLQ to DELIVERING,
+// enforcing P1 Separation of Duties against the approving actor.
+func (o *Outbox) MarkDelivering(orderID, actor, role string, now time.Time) (domain.WorkOrder, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		return domain.WorkOrder{}, errors.New("actor is required to dispatch work order")
 	}
-	note = strings.TrimSpace(note)
+	role = strings.TrimSpace(role)
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -174,35 +196,215 @@ func (o *Outbox) Dispatch(orderID, actor, note string, now time.Time) (domain.Wo
 	if !ok {
 		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
 	}
-	if wo.Status != domain.WorkOrderApproved {
-		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot dispatch from status %s", wo.ID, wo.Status)
+	if wo.Status != domain.WorkOrderApproved && wo.Status != domain.WorkOrderDLQ {
+		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot mark delivering from status %s", wo.ID, wo.Status)
+	}
+	if err := checkP1SeparationOfDuties(wo, actor, "dispatched"); err != nil {
+		return domain.WorkOrder{}, err
 	}
 
+	prev := wo.Status
 	ts := now.UTC()
-	wo.Status = domain.WorkOrderDispatched
-	if note != "" {
-		wo.DecisionNote = note
-	}
+	wo.Status = domain.WorkOrderDelivering
+	wo.DispatchedBy = actor
+	wo.DispatcherRole = role
 	wo.UpdatedAt = ts
 	o.orders[wo.ID] = wo
 
 	o.appendAuditLocked(
 		ts,
 		actor,
-		"WORK_ORDER_DISPATCHED",
+		"WORK_ORDER_DELIVERING",
 		wo.ID,
-		formatTransitionDetail(domain.WorkOrderApproved, domain.WorkOrderDispatched, wo.ExternalERPOrderID, note),
+		formatTransitionDetail(prev, domain.WorkOrderDelivering, wo.ExternalERPOrderID, role, ""),
 	)
 	return wo, nil
 }
 
-// Close transitions a work order from DISPATCHED to CLOSED.
-func (o *Outbox) Close(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+// DispatchToSAP delivers an APPROVED, DELIVERING, or FAILED_DLQ work order to the mock SAP PM
+// OData endpoint with exponential backoff retries (up to 3 attempts) and P1 Separation of Duties.
+// Exhausted retries persist FAILED_DLQ and return (wo, nil) as a valid transactional outcome.
+func (o *Outbox) DispatchToSAP(
+	ctx context.Context,
+	orderID, actor, role, note string,
+	now time.Time,
+	sap *MockSAPServer,
+	onProgress func(DeliveryProgress),
+) (domain.WorkOrder, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return domain.WorkOrder{}, errors.New("actor is required to dispatch work order")
+	}
+	role = strings.TrimSpace(role)
+	note = strings.TrimSpace(note)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sap == nil {
+		sap = NewMockSAPServer()
+	}
+
+	o.mu.Lock()
+	wo, ok := o.orders[orderID]
+	if !ok {
+		o.mu.Unlock()
+		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+	}
+	if wo.Status != domain.WorkOrderApproved && wo.Status != domain.WorkOrderDelivering && wo.Status != domain.WorkOrderDLQ {
+		o.mu.Unlock()
+		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot dispatch from status %s", wo.ID, wo.Status)
+	}
+	if err := checkP1SeparationOfDuties(wo, actor, "dispatched"); err != nil {
+		o.mu.Unlock()
+		return domain.WorkOrder{}, err
+	}
+	prevStatus := wo.Status
+	wo.Status = domain.WorkOrderDelivering
+	o.orders[wo.ID] = wo
+	snapshot := wo
+	o.mu.Unlock()
+
+	var (
+		sapID    string
+		lastErr  error
+		attempts int
+	)
+	for attempt := 1; attempt <= maxDeliveryAttempt; attempt++ {
+		attempts = attempt
+		id, err := DeliverNotification(ctx, sap, snapshot)
+		if err == nil {
+			sapID = id
+			lastErr = nil
+			if onProgress != nil {
+				onProgress(DeliveryProgress{
+					OrderID:            snapshot.ID,
+					Attempt:            attempt,
+					MaxAttempts:        maxDeliveryAttempt,
+					Status:             domain.WorkOrderDispatched,
+					ExternalERPOrderID: sapID,
+				})
+			}
+			break
+		}
+		lastErr = err
+		progStatus := domain.WorkOrderDelivering
+		if attempt == maxDeliveryAttempt || ctx.Err() != nil {
+			progStatus = domain.WorkOrderDLQ
+		}
+		if onProgress != nil {
+			onProgress(DeliveryProgress{
+				OrderID:     snapshot.ID,
+				Attempt:     attempt,
+				MaxAttempts: maxDeliveryAttempt,
+				Status:      progStatus,
+				Error:       err.Error(),
+			})
+		}
+		if attempt == maxDeliveryAttempt {
+			break
+		}
+		delay := backoffBase << (attempt - 1)
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			lastErr = ctx.Err()
+			attempt = maxDeliveryAttempt
+		}
+		if ctx.Err() != nil && attempt == maxDeliveryAttempt {
+			break
+		}
+	}
+
+	ts := now.UTC()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	cur, ok := o.orders[orderID]
+	if !ok {
+		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+	}
+	cur.DispatchedBy = actor
+	cur.DispatcherRole = role
+	if note != "" {
+		cur.DecisionNote = note
+	}
+	cur.DeliveryAttempts += attempts
+	cur.LastAttemptAt = ts
+	cur.UpdatedAt = ts
+
+	if lastErr == nil {
+		cur.Status = domain.WorkOrderDispatched
+		cur.ExternalERPOrderID = sapID
+		cur.LastDeliveryError = ""
+		o.orders[cur.ID] = cur
+		o.appendAuditLocked(
+			ts,
+			actor,
+			"WORK_ORDER_DISPATCHED",
+			cur.ID,
+			formatTransitionDetail(prevStatus, domain.WorkOrderDispatched, cur.ExternalERPOrderID, role, note),
+		)
+		return cur, nil
+	}
+
+	cur.Status = domain.WorkOrderDLQ
+	cur.LastDeliveryError = lastErr.Error()
+	o.orders[cur.ID] = cur
+	dlqNote := note
+	if dlqNote == "" {
+		dlqNote = cur.LastDeliveryError
+	} else {
+		dlqNote = dlqNote + "; error=" + cur.LastDeliveryError
+	}
+	o.appendAuditLocked(
+		ts,
+		actor,
+		"WORK_ORDER_DLQ",
+		cur.ID,
+		formatTransitionDetail(prevStatus, domain.WorkOrderDLQ, cur.ExternalERPOrderID, role, dlqNote),
+	)
+	return cur, nil
+}
+
+// ReplayDLQ retries SAP PM OData delivery for a work order currently in FAILED_DLQ.
+func (o *Outbox) ReplayDLQ(
+	ctx context.Context,
+	orderID, actor, role, note string,
+	now time.Time,
+	sap *MockSAPServer,
+	onProgress func(DeliveryProgress),
+) (domain.WorkOrder, error) {
+	o.mu.RLock()
+	wo, ok := o.orders[orderID]
+	o.mu.RUnlock()
+	if !ok {
+		return domain.WorkOrder{}, fmt.Errorf("work order %q not found", orderID)
+	}
+	if wo.Status != domain.WorkOrderDLQ {
+		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot replay DLQ from status %s", wo.ID, wo.Status)
+	}
+	return o.DispatchToSAP(ctx, orderID, actor, role, note, now, sap, onProgress)
+}
+
+// Dispatch transitions a work order from APPROVED to DISPATCHED via an ephemeral MockSAPServer.
+func (o *Outbox) Dispatch(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return o.DispatchToSAP(context.Background(), orderID, actor, "", note, now, nil, nil)
+}
+
+// CloseWithRole transitions a work order from DISPATCHED to CLOSED with a required completion note
+// and P1 Separation of Duties enforcement.
+func (o *Outbox) CloseWithRole(orderID, actor, role, note string, now time.Time) (domain.WorkOrder, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		return domain.WorkOrder{}, errors.New("actor is required to close work order")
 	}
+	role = strings.TrimSpace(role)
 	note = strings.TrimSpace(note)
+	if note == "" {
+		return domain.WorkOrder{}, errors.New("a completion note is required to close a work order")
+	}
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -214,12 +416,14 @@ func (o *Outbox) Close(orderID, actor, note string, now time.Time) (domain.WorkO
 	if wo.Status != domain.WorkOrderDispatched {
 		return domain.WorkOrder{}, fmt.Errorf("illegal transition for %s: cannot close from status %s", wo.ID, wo.Status)
 	}
+	if err := checkP1SeparationOfDuties(wo, actor, "closed"); err != nil {
+		return domain.WorkOrder{}, err
+	}
 
 	ts := now.UTC()
 	wo.Status = domain.WorkOrderClosed
-	if note != "" {
-		wo.DecisionNote = note
-	}
+	wo.ClosedBy = actor
+	wo.DecisionNote = note
 	wo.UpdatedAt = ts
 	o.orders[wo.ID] = wo
 
@@ -228,18 +432,27 @@ func (o *Outbox) Close(orderID, actor, note string, now time.Time) (domain.WorkO
 		actor,
 		"WORK_ORDER_CLOSED",
 		wo.ID,
-		formatTransitionDetail(domain.WorkOrderDispatched, domain.WorkOrderClosed, wo.ExternalERPOrderID, note),
+		formatTransitionDetail(domain.WorkOrderDispatched, domain.WorkOrderClosed, wo.ExternalERPOrderID, role, note),
 	)
 	return wo, nil
 }
 
-// Reject transitions a work order from DRAFT to REJECTED.
-func (o *Outbox) Reject(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+// Close transitions a work order from DISPATCHED to CLOSED.
+func (o *Outbox) Close(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return o.CloseWithRole(orderID, actor, "", note, now)
+}
+
+// RejectWithRole transitions a work order from DRAFT to REJECTED with a required reason note.
+func (o *Outbox) RejectWithRole(orderID, actor, role, note string, now time.Time) (domain.WorkOrder, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		return domain.WorkOrder{}, errors.New("actor is required to reject work order")
 	}
+	role = strings.TrimSpace(role)
 	note = strings.TrimSpace(note)
+	if note == "" {
+		return domain.WorkOrder{}, errors.New("a reason note is required to reject a work order")
+	}
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -263,9 +476,32 @@ func (o *Outbox) Reject(orderID, actor, note string, now time.Time) (domain.Work
 		actor,
 		"WORK_ORDER_REJECTED",
 		wo.ID,
-		formatTransitionDetail(domain.WorkOrderDraft, domain.WorkOrderRejected, wo.ExternalERPOrderID, note),
+		formatTransitionDetail(domain.WorkOrderDraft, domain.WorkOrderRejected, wo.ExternalERPOrderID, role, note),
 	)
 	return wo, nil
+}
+
+// Reject transitions a work order from DRAFT to REJECTED.
+func (o *Outbox) Reject(orderID, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return o.RejectWithRole(orderID, actor, "", note, now)
+}
+
+// HasOpenWorkOrder reports whether existing contains a non-terminal work order
+// (DRAFT, APPROVED, DELIVERING, DISPATCHED, or FAILED_DLQ) matching assetID and damageCode.
+func HasOpenWorkOrder(existing []domain.WorkOrder, assetID, damageCode string) bool {
+	assetID = strings.TrimSpace(assetID)
+	damageCode = strings.TrimSpace(damageCode)
+	for _, wo := range existing {
+		if !strings.EqualFold(strings.TrimSpace(wo.AssetID), assetID) ||
+			!strings.EqualFold(strings.TrimSpace(wo.DamageCode), damageCode) {
+			continue
+		}
+		switch wo.Status {
+		case domain.WorkOrderDraft, domain.WorkOrderApproved, domain.WorkOrderDelivering, domain.WorkOrderDispatched, domain.WorkOrderDLQ:
+			return true
+		}
+	}
+	return false
 }
 
 // List returns all work orders sorted deterministically by Priority ascending, then ID ascending.
@@ -331,17 +567,19 @@ func severityToPriority(sev domain.Severity) int {
 	}
 }
 
-func buildExternalERPOrderID(orderID string) string {
-	if len(orderID) >= 11 {
-		return "SAP-PM-" + orderID[3:11]
+func checkP1SeparationOfDuties(wo domain.WorkOrder, actor, verb string) error {
+	if wo.Priority == 1 && strings.EqualFold(strings.TrimSpace(actor), strings.TrimSpace(wo.ApprovedBy)) {
+		return fmt.Errorf("separation of duties violation: P1 work order %s was approved by %q and must be %s by a different actor/role", wo.ID, wo.ApprovedBy, verb)
 	}
-	sum := sha256.Sum256([]byte(orderID))
-	return "SAP-PM-" + hex.EncodeToString(sum[:])[:8]
+	return nil
 }
 
-func formatTransitionDetail(from, to domain.WorkOrderStatus, externalID, note string) string {
+func formatTransitionDetail(from, to domain.WorkOrderStatus, externalID, role, note string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "transition=%s->%s", from, to)
+	if role != "" {
+		fmt.Fprintf(&b, " role=%s", role)
+	}
 	if externalID != "" {
 		fmt.Fprintf(&b, " erp_id=%s", externalID)
 	}

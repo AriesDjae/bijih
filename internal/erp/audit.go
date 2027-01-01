@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/AriesDjae/bijih/internal/domain"
@@ -49,4 +50,39 @@ func VerifyAuditChain(entries []domain.AuditEntry) (bool, error) {
 		expectedPrev = e.Hash
 	}
 	return true, nil
+}
+
+// TamperTestResult summarizes a non-destructive audit hash-chain tamper verification.
+type TamperTestResult struct {
+	OriginalValid   bool   `json:"original_valid"`
+	TamperedSeq     uint64 `json:"tampered_seq"`
+	TamperedDetail  string `json:"tampered_detail"`
+	DetectedBroken  bool   `json:"detected_broken"`
+	VerificationErr string `json:"verification_err"`
+}
+
+// SimulateTamperCheck clones entries (never mutating the input slice), verifies the original
+// chain, appends " [TAMPERED]" to entry 0's Detail without recomputing hashes, and verifies
+// the clone to prove tamper detection catches unauthorized modifications.
+func SimulateTamperCheck(entries []domain.AuditEntry) TamperTestResult {
+	origValid, origErr := VerifyAuditChain(entries)
+	res := TamperTestResult{
+		OriginalValid: origValid,
+	}
+	if len(entries) == 0 {
+		if origErr != nil {
+			res.VerificationErr = origErr.Error()
+		}
+		return res
+	}
+	cloned := slices.Clone(entries)
+	cloned[0].Detail += " [TAMPERED]"
+	res.TamperedSeq = cloned[0].Seq
+	res.TamperedDetail = cloned[0].Detail
+	valid, err := VerifyAuditChain(cloned)
+	res.DetectedBroken = !valid
+	if err != nil {
+		res.VerificationErr = err.Error()
+	}
+	return res
 }

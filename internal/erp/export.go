@@ -41,6 +41,10 @@ type odataWorkOrder struct {
 	ShortText          string        `json:"ShortText"`
 	RecommendedAction  string        `json:"RecommendedAction"`
 	ApprovedBy         string        `json:"ApprovedBy,omitempty"`
+	ApproverRole       string        `json:"ApproverRole,omitempty"`
+	DispatchedBy       string        `json:"DispatchedBy,omitempty"`
+	DeliveryAttempts   int           `json:"DeliveryAttempts,omitempty"`
+	LastDeliveryError  string        `json:"LastDeliveryError,omitempty"`
 	DecisionNote       string        `json:"DecisionNote,omitempty"`
 	CreatedAt          string        `json:"CreatedAt"`
 	UpdatedAt          string        `json:"UpdatedAt"`
@@ -73,6 +77,10 @@ func ExportSAPODataJSON(orders []domain.WorkOrder) ([]byte, error) {
 			ShortText:          wo.Summary,
 			RecommendedAction:  wo.RecommendedAction,
 			ApprovedBy:         wo.ApprovedBy,
+			ApproverRole:       wo.ApproverRole,
+			DispatchedBy:       wo.DispatchedBy,
+			DeliveryAttempts:   wo.DeliveryAttempts,
+			LastDeliveryError:  wo.LastDeliveryError,
 			DecisionNote:       wo.DecisionNote,
 			CreatedAt:          formatTimestamp(wo.CreatedAt),
 			UpdatedAt:          formatTimestamp(wo.UpdatedAt),
@@ -112,6 +120,10 @@ func ExportSafeCSV(orders []domain.WorkOrder) ([]byte, error) {
 		"summary",
 		"recommended_action",
 		"approved_by",
+		"approver_role",
+		"dispatched_by",
+		"delivery_attempts",
+		"last_delivery_error",
 		"decision_note",
 		"created_at",
 		"updated_at",
@@ -121,6 +133,10 @@ func ExportSafeCSV(orders []domain.WorkOrder) ([]byte, error) {
 	}
 
 	for _, wo := range sorted {
+		attempts := ""
+		if wo.DeliveryAttempts > 0 {
+			attempts = strconv.Itoa(wo.DeliveryAttempts)
+		}
 		row := []string{
 			sanitizeCSVCell(wo.ID),
 			sanitizeCSVCell(wo.ExternalERPOrderID),
@@ -137,6 +153,10 @@ func ExportSafeCSV(orders []domain.WorkOrder) ([]byte, error) {
 			sanitizeCSVCell(wo.Summary),
 			sanitizeCSVCell(wo.RecommendedAction),
 			sanitizeCSVCell(wo.ApprovedBy),
+			sanitizeCSVCell(wo.ApproverRole),
+			sanitizeCSVCell(wo.DispatchedBy),
+			sanitizeCSVCell(attempts),
+			sanitizeCSVCell(wo.LastDeliveryError),
 			sanitizeCSVCell(wo.DecisionNote),
 			sanitizeCSVCell(formatTimestamp(wo.CreatedAt)),
 			sanitizeCSVCell(formatTimestamp(wo.UpdatedAt)),
@@ -160,7 +180,7 @@ func sanitizeCSVCell(s string) string {
 	if isFormulaTrigger(s[0]) {
 		return "'" + s
 	}
-	trimmed := strings.TrimLeft(s, " \n")
+	trimmed := strings.TrimLeft(s, " \t\r\n")
 	if len(trimmed) > 0 && isFormulaTrigger(trimmed[0]) {
 		return "'" + s
 	}

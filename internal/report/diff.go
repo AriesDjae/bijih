@@ -87,12 +87,14 @@ func DiffRuns(baseline, candidate domain.ShiftRun) domain.DiffReport {
 
 	var recoveryDeltaBps int64
 	var closureDeltaBps int64
-	if baseline.Reconciliation != nil && candidate.Reconciliation != nil {
+	reasons := make([]string, 0)
+	if baseline.Reconciliation != nil && candidate.Reconciliation == nil {
+		reasons = append(reasons, "candidate shift is missing metallurgical reconciliation data")
+	} else if baseline.Reconciliation != nil && candidate.Reconciliation != nil {
 		recoveryDeltaBps = candidate.Reconciliation.CuRecoveryBps - baseline.Reconciliation.CuRecoveryBps
 		closureDeltaBps = candidate.Reconciliation.ClosureErrorBps - baseline.Reconciliation.ClosureErrorBps
 	}
 
-	reasons := make([]string, 0)
 	if criticalDelta > 0 {
 		reasons = append(reasons, fmt.Sprintf("critical alerts increased by %d", criticalDelta))
 	}
@@ -109,6 +111,20 @@ func DiffRuns(baseline, candidate domain.ShiftRun) domain.DiffReport {
 	}
 	if closureDeltaBps >= 100 {
 		reasons = append(reasons, fmt.Sprintf("mass balance closure error worsened by +%.2f%% (+%d bps)", domain.BpsToPercent(closureDeltaBps), closureDeltaBps))
+	}
+	if baseline.Reconciliation != nil && candidate.Reconciliation != nil {
+		if baseline.Reconciliation.AuRecoveryBps != 0 || candidate.Reconciliation.AuRecoveryBps != 0 {
+			auRecoveryDeltaBps := candidate.Reconciliation.AuRecoveryBps - baseline.Reconciliation.AuRecoveryBps
+			if auRecoveryDeltaBps <= -200 {
+				reasons = append(reasons, fmt.Sprintf("gold recovery regressed by %.2f%% (%d bps)", domain.BpsToPercent(auRecoveryDeltaBps), auRecoveryDeltaBps))
+			}
+		}
+		if baseline.Reconciliation.SolidsClosureErrorBps != 0 || candidate.Reconciliation.SolidsClosureErrorBps != 0 {
+			solidsClosureDeltaBps := candidate.Reconciliation.SolidsClosureErrorBps - baseline.Reconciliation.SolidsClosureErrorBps
+			if solidsClosureDeltaBps >= 100 {
+				reasons = append(reasons, fmt.Sprintf("solids mass balance closure error worsened by +%.2f%% (+%d bps)", domain.BpsToPercent(solidsClosureDeltaBps), solidsClosureDeltaBps))
+			}
+		}
 	}
 
 	return domain.DiffReport{

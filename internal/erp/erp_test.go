@@ -2,9 +2,13 @@ package erp_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,14 +122,14 @@ func TestOutboxLegalAndIllegalTransitions(t *testing.T) {
 		t.Error("expected error approving unknown work order")
 	}
 
-	// Legal: DRAFT -> APPROVED
-	approved, err := ob.Approve(wo1ID, "supt.budi", "Verified coolant spike", t0.Add(5*time.Minute))
+	// Legal: DRAFT -> APPROVED (must NOT fabricate ExternalERPOrderID before SAP delivery)
+	approved, err := ob.ApproveWithRole(wo1ID, "supt.budi", "shift_supervisor", "Verified coolant spike", t0.Add(5*time.Minute))
 	if err != nil {
-		t.Fatalf("Approve failed: %v", err)
+		t.Fatalf("ApproveWithRole failed: %v", err)
 	}
-	wantERP := "SAP-PM-" + wo1ID[3:11]
-	if approved.Status != domain.WorkOrderApproved || approved.ExternalERPOrderID != wantERP || approved.ApprovedBy != "supt.budi" {
-		t.Errorf("unexpected approved order: %+v (want ExternalERPOrderID=%s)", approved, wantERP)
+	if approved.Status != domain.WorkOrderApproved || approved.ExternalERPOrderID != "" ||
+		approved.ApprovedBy != "supt.budi" || approved.ApproverRole != "shift_supervisor" {
+		t.Errorf("unexpected approved order: %+v (want empty ExternalERPOrderID)", approved)
 	}
 
 	// Illegal from APPROVED: Approve again, Reject, Close
@@ -180,6 +184,9 @@ func TestOutboxLegalAndIllegalTransitions(t *testing.T) {
 	if _, err := ob.Reject(wo2ID, "", "empty actor", t0); err == nil {
 		t.Error("expected error rejecting with empty actor")
 	}
+	if _, err := ob.Reject(wo2ID, "planner.rina", "   ", t0); err == nil {
+		t.Error("expected error rejecting with empty reason note")
+	}
 	rejected, err := ob.Reject(wo2ID, "planner.rina", "False positive during sensor swap", t0.Add(15*time.Minute))
 	if err != nil {
 		t.Fatalf("Reject failed: %v", err)
@@ -221,7 +228,7 @@ func TestAuditChainTamperDetectionAndJSONRoundtrip(t *testing.T) {
 	if _, err := ob.Approve(created[0].ID, "eng.hse", "Immediate scrubber check", t0.Add(time.Minute)); err != nil {
 		t.Fatalf("Approve failed: %v", err)
 	}
-	if _, err := ob.Dispatch(created[0].ID, "eng.hse", "Crew dispatched", t0.Add(2*time.Minute)); err != nil {
+	if _, err := ob.Dispatch(created[0].ID, "disp.sari", "Crew dispatched", t0.Add(2*time.Minute)); err != nil {
 		t.Fatalf("Dispatch failed: %v", err)
 	}
 
@@ -296,8 +303,11 @@ func TestExportSAPODataJSON(t *testing.T) {
 		sampleAlert("BIJIH008", "SAG-01", "SHIFT-1", "E1", domain.SeverityMedium, t0),
 		sampleAlert("BIJIH009", "HT-01", "SHIFT-1", "E2", domain.SeverityCritical, t0),
 	}, t0)
-	if _, err := ob.Approve(created[1].ID, "chief.eng", "Urgent", t0.Add(time.Minute)); err != nil {
-		t.Fatalf("Approve failed: %v", err)
+	if _, err := ob.ApproveWithRole(created[1].ID, "chief.eng", "superintendent", "Urgent", t0.Add(time.Minute)); err != nil {
+		t.Fatalf("ApproveWithRole failed: %v", err)
+	}
+	if _, err := ob.DispatchToSAP(context.Background(), created[1].ID, "planner.budi", "planner", "Dispatch to workshop", t0.Add(2*time.Minute), nil, nil); err != nil {
+		t.Fatalf("DispatchToSAP failed: %v", err)
 	}
 
 	data, err := erp.ExportSAPODataJSON(ob.List())
@@ -314,6 +324,9 @@ func TestExportSAPODataJSON(t *testing.T) {
 				Status             string `json:"Status"`
 				EquipmentID        string `json:"EquipmentID"`
 				DamageCode         string `json:"DamageCode"`
+				ApproverRole       string `json:"ApproverRole"`
+				DispatchedBy       string `json:"DispatchedBy"`
+				DeliveryAttempts   int    `json:"DeliveryAttempts"`
 			} `json:"results"`
 		} `json:"d"`
 	}
@@ -324,7 +337,10 @@ func TestExportSAPODataJSON(t *testing.T) {
 		t.Fatalf("expected 2 OData results, got %d", len(parsed.D.Results))
 	}
 	if parsed.D.Results[0].Priority != 1 || parsed.D.Results[0].EquipmentID != "HT-01" ||
-		!strings.HasPrefix(parsed.D.Results[0].ExternalERPOrderID, "SAP-PM-") {
+		!strings.HasPrefix(parsed.D.Results[0].ExternalERPOrderID, "SAP-PM-") ||
+		parsed.D.Results[0].ApproverRole != "superintendent" ||
+		parsed.D.Results[0].DispatchedBy != "planner.budi" ||
+		parsed.D.Results[0].DeliveryAttempts != 1 {
 		t.Errorf("unexpected first OData record: %+v", parsed.D.Results[0])
 	}
 	if parsed.D.Results[1].Priority != 3 || parsed.D.Results[1].DamageCode != "MILL-EFF" {
@@ -415,5 +431,316 @@ func TestExportSafeCSVFormulaInjection(t *testing.T) {
 	row2 := rows[2]
 	if row2[col["asset_id"]] != "HT-01" || row2[col["summary"]] != "Normal bearing alert, inspect soon" {
 		t.Errorf("normal CSV cells unexpectedly altered: asset_id=%q summary=%q", row2[col["asset_id"]], row2[col["summary"]])
+	}
+}
+
+func TestExportSafeCSVLeadingTabAndCRWithFormula(t *testing.T) {
+	orders := []domain.WorkOrder{
+		{
+			ID:           "WO-TAB",
+			Priority:     1,
+			Status:       domain.WorkOrderDraft,
+			DecisionNote: " \t=1+1",
+		},
+	}
+	raw, err := erp.ExportSafeCSV(orders)
+	if err != nil {
+		t.Fatalf("ExportSafeCSV failed: %v", err)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(raw)).ReadAll()
+	if err != nil {
+		t.Fatalf("csv.Reader failed: %v", err)
+	}
+	col := make(map[string]int, len(rows[0]))
+	for i, h := range rows[0] {
+		col[h] = i
+	}
+	if got := rows[1][col["decision_note"]]; got != "' \t=1+1" {
+		t.Errorf("decision_note = %q, want %q", got, "' \t=1+1")
+	}
+	for _, wantCol := range []string{"approver_role", "dispatched_by", "delivery_attempts", "last_delivery_error"} {
+		if _, ok := col[wantCol]; !ok {
+			t.Errorf("expected CSV column %q", wantCol)
+		}
+	}
+}
+
+func TestMockSAPServerODataProtocolAndConcurrency(t *testing.T) {
+	sap := erp.NewMockSAPServer()
+	h := sap.Handler()
+
+	// POST without CSRF token must return 403.
+	req := httptest.NewRequest(http.MethodPost, erp.MockSAPPath, strings.NewReader(`{"NotificationType":"M2","Equipment":"HT-01"}`))
+	req.Header.Set("Idempotency-Key", "IDEM-NO-CSRF")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("POST without CSRF = %d, want 403", rec.Code)
+	}
+
+	// Fetch CSRF token.
+	getReq := httptest.NewRequest(http.MethodGet, erp.MockSAPPath, nil)
+	getReq.Header.Set("X-CSRF-Token", "Fetch")
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET CSRF = %d, want 200 (body=%s)", getRec.Code, getRec.Body.String())
+	}
+	csrf := getRec.Header().Get("X-CSRF-Token")
+	if csrf == "" {
+		t.Fatal("expected non-empty X-CSRF-Token response header")
+	}
+
+	// POST without Idempotency-Key must return 400.
+	noIdem := httptest.NewRequest(http.MethodPost, erp.MockSAPPath, strings.NewReader(`{"NotificationType":"M2","Equipment":"HT-01"}`))
+	noIdem.Header.Set("X-CSRF-Token", csrf)
+	noIdemRec := httptest.NewRecorder()
+	h.ServeHTTP(noIdemRec, noIdem)
+	if noIdemRec.Code != http.StatusBadRequest {
+		t.Fatalf("POST without Idempotency-Key = %d, want 400", noIdemRec.Code)
+	}
+
+	// First valid POST returns 201 Created with SAP-PM-10000001.
+	post1 := httptest.NewRequest(http.MethodPost, erp.MockSAPPath, strings.NewReader(`{"NotificationType":"M2","Equipment":"HT-01"}`))
+	post1.Header.Set("X-CSRF-Token", csrf)
+	post1.Header.Set("Idempotency-Key", "IDEM-KEY-1")
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, post1)
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("first POST = %d, want 201 (body=%s)", rec1.Code, rec1.Body.String())
+	}
+	var resp1 struct {
+		D struct {
+			MaintenanceNotification string `json:"MaintenanceNotification"`
+		} `json:"d"`
+	}
+	if err := json.Unmarshal(rec1.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("decode resp1: %v", err)
+	}
+	if resp1.D.MaintenanceNotification != "SAP-PM-10000001" {
+		t.Fatalf("got %q, want SAP-PM-10000001", resp1.D.MaintenanceNotification)
+	}
+
+	// Replay with same Idempotency-Key returns 200 OK with same ID.
+	post2 := httptest.NewRequest(http.MethodPost, erp.MockSAPPath, strings.NewReader(`{"NotificationType":"M2","Equipment":"HT-01"}`))
+	post2.Header.Set("X-CSRF-Token", csrf)
+	post2.Header.Set("Idempotency-Key", "IDEM-KEY-1")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, post2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("duplicate POST = %d, want 200", rec2.Code)
+	}
+	var resp2 struct {
+		D struct {
+			MaintenanceNotification string `json:"MaintenanceNotification"`
+			IdempotentReplay        bool   `json:"IdempotentReplay"`
+		} `json:"d"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode resp2: %v", err)
+	}
+	if resp2.D.MaintenanceNotification != "SAP-PM-10000001" || !resp2.D.IdempotentReplay {
+		t.Fatalf("unexpected duplicate response: %+v", resp2.D)
+	}
+
+	// Outage returns 503 on both GET and POST and increments FailedOutage on POST.
+	sap.SetOutage(true)
+	if !sap.IsOutage() {
+		t.Fatal("expected IsOutage() == true")
+	}
+	getOut := httptest.NewRequest(http.MethodGet, erp.MockSAPPath, nil)
+	getOut.Header.Set("X-CSRF-Token", "Fetch")
+	getOutRec := httptest.NewRecorder()
+	h.ServeHTTP(getOutRec, getOut)
+	if getOutRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("GET during outage = %d, want 503", getOutRec.Code)
+	}
+	postOut := httptest.NewRequest(http.MethodPost, erp.MockSAPPath, strings.NewReader(`{"NotificationType":"M2","Equipment":"HT-01"}`))
+	postOut.Header.Set("X-CSRF-Token", csrf)
+	postOut.Header.Set("Idempotency-Key", "IDEM-KEY-2")
+	postOutRec := httptest.NewRecorder()
+	h.ServeHTTP(postOutRec, postOut)
+	if postOutRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST during outage = %d, want 503", postOutRec.Code)
+	}
+	stats := sap.Stats()
+	if !stats.Outage || stats.DeliveredTotal != 1 || stats.DuplicatesReused != 1 || stats.FailedOutage != 1 || stats.LastERPOrderID != "SAP-PM-10000001" {
+		t.Fatalf("unexpected SAP stats: %+v", stats)
+	}
+
+	// Concurrent deliveries must be thread-safe and idempotent.
+	sap.SetOutage(false)
+	var wg sync.WaitGroup
+	ids := make([]string, 8)
+	errs := make([]error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			wo := domain.WorkOrder{
+				ID:               "WO-CONC",
+				IdempotencyKey:   "IDEM-CONC",
+				NotificationType: "M1",
+				AssetID:          "SAG-01",
+			}
+			ids[idx], errs[idx] = erp.DeliverNotification(context.Background(), sap, wo)
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < 8; i++ {
+		if errs[i] != nil {
+			t.Fatalf("concurrent DeliverNotification[%d] error: %v", i, errs[i])
+		}
+		if ids[i] != "SAP-PM-10000002" {
+			t.Fatalf("concurrent DeliverNotification[%d] id=%q, want SAP-PM-10000002", i, ids[i])
+		}
+	}
+}
+
+func TestOutboxDispatchDLQReplayAndSoD(t *testing.T) {
+	t0 := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
+	ob := erp.NewOutbox()
+	sap := erp.NewMockSAPServer()
+
+	created := ob.SyncFromAlerts([]domain.Alert{
+		sampleAlert("BIJIH006", "HT-01", "SHIFT-2", "E1", domain.SeverityCritical, t0), // Priority 1
+		sampleAlert("BIJIH008", "SAG-01", "SHIFT-2", "E2", domain.SeverityMedium, t0),  // Priority 3
+	}, t0)
+	if len(created) != 2 {
+		t.Fatalf("expected 2 orders, got %d", len(created))
+	}
+	var p1ID, p3ID string
+	for _, wo := range created {
+		if wo.Priority == 1 {
+			p1ID = wo.ID
+		} else {
+			p3ID = wo.ID
+		}
+	}
+
+	// Approve P1 and verify ExternalERPOrderID stays empty.
+	p1, err := ob.ApproveWithRole(p1ID, "supt.budi", "shift_supervisor", "Approved for repair", t0.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("ApproveWithRole P1 failed: %v", err)
+	}
+	if p1.ExternalERPOrderID != "" {
+		t.Fatalf("ApproveWithRole fabricated ExternalERPOrderID=%q", p1.ExternalERPOrderID)
+	}
+
+	// P1 Separation of Duties: same actor (case/space-insensitive) cannot MarkDelivering or DispatchToSAP.
+	if _, err := ob.MarkDelivering(p1ID, "  SUPT.BUDI  ", "planner", t0.Add(2*time.Minute)); err == nil || !strings.Contains(err.Error(), "separation of duties violation") {
+		t.Fatalf("expected SoD violation on MarkDelivering, got %v", err)
+	}
+	if _, err := ob.DispatchToSAP(context.Background(), p1ID, "Supt.Budi", "planner", "try self dispatch", t0.Add(2*time.Minute), sap, nil); err == nil || !strings.Contains(err.Error(), "separation of duties violation") {
+		t.Fatalf("expected SoD violation on DispatchToSAP, got %v", err)
+	}
+
+	// Simulated outage causes 3 attempts with backoff and persists FAILED_DLQ (returns nil error).
+	sap.SetOutage(true)
+	var progress []erp.DeliveryProgress
+	dlqWO, err := ob.DispatchToSAP(context.Background(), p1ID, "planner.sari", "maintenance_planner", "Dispatch during outage", t0.Add(3*time.Minute), sap, func(p erp.DeliveryProgress) {
+		progress = append(progress, p)
+	})
+	if err != nil {
+		t.Fatalf("DispatchToSAP during outage returned unexpected error: %v", err)
+	}
+	if dlqWO.Status != domain.WorkOrderDLQ {
+		t.Fatalf("expected FAILED_DLQ, got %s", dlqWO.Status)
+	}
+	if dlqWO.DeliveryAttempts != 3 || dlqWO.LastDeliveryError == "" || dlqWO.ExternalERPOrderID != "" {
+		t.Fatalf("unexpected DLQ work order state: %+v", dlqWO)
+	}
+	if len(progress) != 3 || progress[0].Attempt != 1 || progress[2].Attempt != 3 || progress[2].Status != domain.WorkOrderDLQ {
+		t.Fatalf("unexpected progress callbacks: %+v", progress)
+	}
+
+	// ReplayDLQ on non-DLQ order fails.
+	if _, err := ob.ApproveWithRole(p3ID, "supt.budi", "shift_supervisor", "OK", t0.Add(time.Minute)); err != nil {
+		t.Fatalf("ApproveWithRole P3 failed: %v", err)
+	}
+	if _, err := ob.ReplayDLQ(context.Background(), p3ID, "planner.sari", "planner", "not dlq", t0.Add(4*time.Minute), sap, nil); err == nil {
+		t.Fatal("expected error replaying non-DLQ order")
+	}
+
+	// Restore SAP and replay DLQ successfully.
+	sap.SetOutage(false)
+	replayed, err := ob.ReplayDLQ(context.Background(), p1ID, "planner.sari", "maintenance_planner", "SAP back online", t0.Add(5*time.Minute), sap, nil)
+	if err != nil {
+		t.Fatalf("ReplayDLQ failed: %v", err)
+	}
+	if replayed.Status != domain.WorkOrderDispatched || replayed.ExternalERPOrderID != "SAP-PM-10000001" ||
+		replayed.DeliveryAttempts != 4 || replayed.LastDeliveryError != "" || replayed.DispatchedBy != "planner.sari" ||
+		replayed.DispatcherRole != "maintenance_planner" {
+		t.Fatalf("unexpected replayed order: %+v", replayed)
+	}
+
+	// CloseWithRole requires non-empty note and enforces P1 SoD.
+	if _, err := ob.CloseWithRole(p1ID, "mech.andi", "technician", "   ", t0.Add(10*time.Minute)); err == nil || !strings.Contains(err.Error(), "completion note is required") {
+		t.Fatalf("expected completion note error, got %v", err)
+	}
+	if _, err := ob.CloseWithRole(p1ID, "supt.budi", "shift_supervisor", "Self close", t0.Add(10*time.Minute)); err == nil || !strings.Contains(err.Error(), "separation of duties violation") {
+		t.Fatalf("expected P1 SoD error on CloseWithRole, got %v", err)
+	}
+	closed, err := ob.CloseWithRole(p1ID, "mech.andi", "technician", "Replaced thermostat", t0.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("CloseWithRole P1 failed: %v", err)
+	}
+	if closed.Status != domain.WorkOrderClosed || closed.ClosedBy != "mech.andi" {
+		t.Fatalf("unexpected closed order: %+v", closed)
+	}
+
+	// Non-P1 (Priority 3) allows same actor to dispatch and close.
+	if _, err := ob.DispatchToSAP(context.Background(), p3ID, "supt.budi", "shift_supervisor", "Routine", t0.Add(6*time.Minute), sap, nil); err != nil {
+		t.Fatalf("P3 same-actor dispatch failed: %v", err)
+	}
+	if _, err := ob.CloseWithRole(p3ID, "supt.budi", "shift_supervisor", "Inspected OK", t0.Add(7*time.Minute)); err != nil {
+		t.Fatalf("P3 same-actor close failed: %v", err)
+	}
+
+	// Verify audit chain integrity.
+	if ok, err := erp.VerifyAuditChain(ob.AuditLog()); !ok || err != nil {
+		t.Fatalf("VerifyAuditChain failed: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestHasOpenWorkOrder(t *testing.T) {
+	existing := []domain.WorkOrder{
+		{AssetID: "HT-01", DamageCode: "THERM-CL", Status: domain.WorkOrderClosed},
+		{AssetID: "HT-02", DamageCode: "THERM-CL", Status: domain.WorkOrderRejected},
+		{AssetID: "SAG-01", DamageCode: "MECH-BRG", Status: domain.WorkOrderDLQ},
+	}
+	if erp.HasOpenWorkOrder(existing, "HT-01", "THERM-CL") {
+		t.Error("CLOSED work order should not count as open")
+	}
+	if erp.HasOpenWorkOrder(existing, "HT-02", "THERM-CL") {
+		t.Error("REJECTED work order should not count as open")
+	}
+	if !erp.HasOpenWorkOrder(existing, "SAG-01", "MECH-BRG") {
+		t.Error("FAILED_DLQ work order should count as open")
+	}
+	if erp.HasOpenWorkOrder(existing, "SAG-02", "MECH-BRG") {
+		t.Error("different asset should not match")
+	}
+}
+
+func TestSimulateTamperCheckNonDestructive(t *testing.T) {
+	t0 := time.Date(2026, 6, 3, 7, 0, 0, 0, time.UTC)
+	ob := erp.NewOutbox()
+	ob.SyncFromAlerts([]domain.Alert{
+		sampleAlert("BIJIH006", "HT-01", "SHIFT-3", "E1", domain.SeverityCritical, t0),
+	}, t0)
+	entries := ob.AuditLog()
+	origDetail := entries[0].Detail
+
+	res := erp.SimulateTamperCheck(entries)
+	if !res.OriginalValid || !res.DetectedBroken || res.TamperedSeq != 1 || !strings.HasSuffix(res.TamperedDetail, " [TAMPERED]") || res.VerificationErr == "" {
+		t.Fatalf("unexpected TamperTestResult: %+v", res)
+	}
+	// Original slice must remain untouched and valid.
+	if entries[0].Detail != origDetail {
+		t.Fatalf("SimulateTamperCheck mutated original entry detail: %q", entries[0].Detail)
+	}
+	if ok, err := erp.VerifyAuditChain(entries); !ok || err != nil {
+		t.Fatalf("original audit chain invalid after SimulateTamperCheck: ok=%v err=%v", ok, err)
 	}
 }
