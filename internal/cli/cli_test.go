@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -370,5 +371,107 @@ func TestCLIHealthcheck(t *testing.T) {
 	stderr.Reset()
 	if code := Run(context.Background(), []string{"healthcheck", "--url", failSrv.URL}, &stdout, &stderr); code != 1 {
 		t.Fatalf("expected healthcheck exit 1 on 503, got %d", code)
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestCLIServeV2EndpointsWired(t *testing.T) {
+	serveDir := filepath.Join(t.TempDir(), "serve-v2")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stdout, stderr syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--data-dir", serveDir}, &stdout, &stderr)
+	}()
+
+	var baseURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := stdout.String()
+		if idx := strings.Index(text, "http://127.0.0.1:"); idx >= 0 {
+			rest := text[idx:]
+			if sp := strings.IndexAny(rest, " \r\n"); sp > 0 {
+				baseURL = rest[:sp]
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if baseURL == "" {
+		cancel()
+		<-done
+		t.Fatalf("serve did not report listening URL; stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	// 1. Live gateway state
+	resp, err := http.Get(baseURL + "/api/live/state")
+	if err != nil {
+		t.Fatalf("GET /api/live/state: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/live/state status=%d want 200", resp.StatusCode)
+	}
+
+	// 2. Mock SAP OData mount
+	sapReq, _ := http.NewRequest(http.MethodGet, baseURL+erp.MockSAPPath, nil)
+	sapReq.Header.Set("X-CSRF-Token", "Fetch")
+	resp, err = http.DefaultClient.Do(sapReq)
+	if err != nil {
+		t.Fatalf("GET mock SAP: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-CSRF-Token") == "" {
+		t.Fatalf("mock SAP CSRF failed: status=%d", resp.StatusCode)
+	}
+
+	// 3. Simulate endpoint
+	resp, err = http.Post(baseURL+"/api/runs/simulate", "application/json", strings.NewReader(`{"scenario":"nominal","seed":9,"run_id":"wired-sim-9"}`))
+	if err != nil {
+		t.Fatalf("POST /api/runs/simulate: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("/api/runs/simulate status=%d want 201", resp.StatusCode)
+	}
+
+	// 4. Upload CSV template endpoint
+	tplResp, err := http.Get(baseURL + "/api/templates/csv")
+	if err != nil {
+		t.Fatalf("GET /api/templates/csv: %v", err)
+	}
+	var tplBuf bytes.Buffer
+	_, _ = tplBuf.ReadFrom(tplResp.Body)
+	_ = tplResp.Body.Close()
+	resp, err = http.Post(baseURL+"/api/runs/upload?format=csv&filename=tpl.csv", "text/csv", bytes.NewReader(tplBuf.Bytes()))
+	if err != nil {
+		t.Fatalf("POST /api/runs/upload: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("/api/runs/upload status=%d want 201", resp.StatusCode)
+	}
+
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exited %d stderr=%s", code, stderr.String())
 	}
 }

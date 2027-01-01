@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/AriesDjae/bijih/internal/bench"
 	"github.com/AriesDjae/bijih/internal/domain"
 	"github.com/AriesDjae/bijih/internal/erp"
+	"github.com/AriesDjae/bijih/internal/gateway"
 	"github.com/AriesDjae/bijih/internal/reconcile"
 	"github.com/AriesDjae/bijih/internal/report"
 	"github.com/AriesDjae/bijih/internal/rules"
@@ -677,14 +679,121 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 
 	sap := erp.NewMockSAPServer()
-	srv := ui.NewServer(st, rules.Catalog(), func(runID, orderID, action, actor, note string) (domain.WorkOrder, error) {
-		wo, err := ApplyWorkOrderActionWithSAP(context.Background(), st, sap, runID, orderID, action, actor, "", note, time.Now().UTC(), nil)
+	gw, err := gateway.New(*dataDir, st, sap, logger)
+	if err != nil {
+		logger.Error("open live gateway failed", "data_dir", *dataDir, "err", err)
+		return 1
+	}
+	defer func() { _ = gw.Close() }()
+
+	defaultAssets := sim.DefaultAssets()
+	assetByID := make(map[string]domain.Asset, len(defaultAssets))
+	for _, a := range defaultAssets {
+		assetByID[a.ID] = a
+	}
+
+	onWOV2 := func(reqCtx context.Context, runID, orderID, action, actor, role, note string, onProgress func(erp.DeliveryProgress)) (domain.WorkOrder, error) {
+		wo, err := ApplyWorkOrderActionWithSAP(reqCtx, st, sap, runID, orderID, action, actor, role, note, time.Now().UTC(), onProgress)
 		if err != nil {
-			logger.Warn("workorder action failed", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "err", err)
+			logger.Warn("workorder action failed", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "role", role, "err", err)
 			return domain.WorkOrder{}, err
 		}
-		logger.Info("workorder action applied", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "status", wo.Status, "erp_id", wo.ExternalERPOrderID)
+		logger.Info("workorder action applied", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "role", role, "status", wo.Status, "erp_id", wo.ExternalERPOrderID)
 		return wo, nil
+	}
+
+	srv := ui.NewServerWithDeps(ui.ServerDeps{
+		Store:   st,
+		Catalog: rules.Catalog(),
+		Gateway: gw,
+		SAP:     sap,
+		Logger:  logger,
+		OnWorkOrder: func(runID, orderID, action, actor, note string) (domain.WorkOrder, error) {
+			return onWOV2(context.Background(), runID, orderID, action, actor, "", note, nil)
+		},
+		OnWorkOrderV2: onWOV2,
+		OnSimulate: func(scenario, runID string, seed int64, tornWAL bool) (domain.ShiftRun, error) {
+			if strings.TrimSpace(scenario) == "" {
+				scenario = string(sim.ScenarioFaultShift)
+			}
+			sc, err := parseScenario(scenario)
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			ds := sim.GenerateShift(seed, sc, 30)
+			run, err := EvaluateAndSpool(PipelineInput{
+				RunID:           runID,
+				ShiftID:         ds.ShiftID,
+				Scenario:        string(sc),
+				Seed:            seed,
+				Assets:          ds.Assets,
+				Frames:          ds.Frames,
+				MassBalance:     &ds.MassBalance,
+				WALDir:          filepath.Join(*dataDir, "wal"),
+				SimulateTornWAL: tornWAL,
+				ExpectAllAssets: true,
+				Now:             time.Now().UTC(),
+			})
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if err := st.SaveRun(run); err != nil {
+				return domain.ShiftRun{}, err
+			}
+			return run, nil
+		},
+		OnUpload: func(format string, body []byte, filename string) (domain.ShiftRun, error) {
+			var (
+				frames []domain.TelemetryFrame
+				err    error
+			)
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "csv":
+				frames, err = spool.ParseCSV(bytes.NewReader(body))
+			case "ndjson":
+				frames, err = spool.ReadNDJSON(bytes.NewReader(body))
+			default:
+				return domain.ShiftRun{}, fmt.Errorf("unsupported upload format %q (expected csv|ndjson)", format)
+			}
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if len(frames) == 0 {
+				return domain.ShiftRun{}, errors.New("uploaded file contains no telemetry frames")
+			}
+			for i := range frames {
+				if meta, ok := assetByID[frames[i].AssetID]; ok {
+					if frames[i].AssetKind == "" {
+						frames[i].AssetKind = meta.Kind
+					}
+					if frames[i].Zone == "" {
+						frames[i].Zone = meta.Zone
+					}
+				}
+			}
+			shiftID := frames[0].ShiftID
+			if shiftID == "" {
+				shiftID = "UPLOAD-SHIFT"
+			}
+			scenario := "upload_" + strings.ToLower(strings.TrimSpace(format))
+			run, err := EvaluateAndSpool(PipelineInput{
+				ShiftID:         shiftID,
+				Scenario:        scenario,
+				Assets:          defaultAssets,
+				Frames:          frames,
+				WALDir:          filepath.Join(*dataDir, "wal"),
+				ExpectAllAssets: false,
+				Now:             time.Now().UTC(),
+			})
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if err := st.SaveRun(run); err != nil {
+				return domain.ShiftRun{}, err
+			}
+			logger.Info("telemetry upload evaluated", "run_id", run.RunID, "format", format, "filename", filename, "frames", len(frames))
+			return run, nil
+		},
 	})
 
 	ln, err := net.Listen("tcp", *addr)
