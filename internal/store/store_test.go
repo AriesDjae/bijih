@@ -437,4 +437,85 @@ func TestStoreCrossProcessTwoInstancesAndStaleLock(t *testing.T) {
 	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected lockfile removed after release, stat err=%v", err)
 	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".stale-") {
+			t.Fatalf("leftover stale lock temp file: %s", e.Name())
+		}
+	}
+}
+
+func TestLockOwnerTokenSafeRelease(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), lockFileName)
+
+	release, err := acquireLock(lockPath, time.Second)
+	if err != nil {
+		t.Fatalf("acquireLock: %v", err)
+	}
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lockfile: %v", err)
+	}
+	if !strings.HasPrefix(string(raw), "token=") {
+		t.Fatalf("lockfile missing owner token prefix: %q", string(raw))
+	}
+
+	// Simulate another live process replacing the lockfile with its own token.
+	otherContent := "token=other-live-owner\npid=99999\n"
+	if err := os.WriteFile(lockPath, []byte(otherContent), 0o600); err != nil {
+		t.Fatalf("overwrite lockfile: %v", err)
+	}
+
+	// Releasing our old handle MUST NOT unlink the other owner's lockfile.
+	release()
+
+	after, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("expected other owner's lockfile to remain, read err=%v", err)
+	}
+	if string(after) != otherContent {
+		t.Fatalf("lockfile content changed: got %q, want %q", string(after), otherContent)
+	}
+}
+
+func TestLockUnremovableStaleLockRespectsTimeout(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), lockFileName)
+
+	// Create a stale regular lockfile (>30s old) and simulate an unremovable file
+	// (e.g. permission denied or open handle on Windows) across platforms.
+	if err := os.WriteFile(lockPath, []byte("token=dead-owner\npid=1\n"), 0o600); err != nil {
+		t.Fatalf("write stale lock: %v", err)
+	}
+	oldTime := time.Now().Add(-60 * time.Second)
+	if err := os.Chtimes(lockPath, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes stale lock: %v", err)
+	}
+
+	origRename := renameLockFile
+	attempts := 0
+	renameLockFile = func(oldpath, newpath string) error {
+		attempts++
+		return errors.New("permission denied")
+	}
+	t.Cleanup(func() { renameLockFile = origRename })
+
+	start := time.Now()
+	_, err := acquireLock(lockPath, 120*time.Millisecond)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error on unremovable stale lock, got nil")
+	}
+	if !strings.Contains(err.Error(), "timeout") || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("expected timeout error wrapping last reclaim error, got: %v", err)
+	}
+	if elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("unexpected elapsed time waiting for timeout: %v", elapsed)
+	}
+	// Backoff of 5-15ms keeps retries well below a busy-spin count (~8-25 attempts in 120ms).
+	if attempts == 0 || attempts > 50 {
+		t.Fatalf("unexpected retry count %d in %v (possible busy-spin)", attempts, elapsed)
+	}
 }
