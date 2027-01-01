@@ -899,7 +899,7 @@ func statusMinRank(status string) int {
 	case "STALE":
 		return 3
 	case "WARNING":
-		return 3
+		return 2
 	default:
 		return 0
 	}

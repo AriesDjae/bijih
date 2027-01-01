@@ -1,0 +1,299 @@
+package gateway
+
+import (
+	"bytes"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AriesDjae/bijih/internal/domain"
+	"github.com/AriesDjae/bijih/internal/erp"
+	"github.com/AriesDjae/bijih/internal/sim"
+	"github.com/AriesDjae/bijih/internal/store"
+)
+
+func newTestGateway(t *testing.T) (*Gateway, *store.Store, *erp.MockSAPServer, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	sap := erp.NewMockSAPServer()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	gw, err := New(dir, st, sap, logger)
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+	t.Cleanup(func() { _ = gw.Close() })
+	return gw, st, sap, dir
+}
+
+func waitForEvent(t *testing.T, ch <-chan LiveEvent, wantType string, timeout time.Duration) LiveEvent {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatalf("subscriber channel closed before receiving %q", wantType)
+			}
+			if ev.Type == wantType {
+				return ev
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for event %q", wantType)
+		}
+	}
+}
+
+func hasRule(alerts []domain.Alert, ruleID string) bool {
+	for _, a := range alerts {
+		if a.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestGatewayLTECutBufferFlushAndDedup(t *testing.T) {
+	gw, st, _, dir := newTestGateway(t)
+	ch, unsub := gw.Subscribe()
+	defer unsub()
+
+	ds := sim.GenerateShift(42, sim.ScenarioNominal, 1) // 13 frames
+	if len(ds.Frames) != 13 {
+		t.Fatalf("expected 13 frames for 1 tick, got %d", len(ds.Frames))
+	}
+
+	state := gw.SetLTECut(true)
+	if !state.LTECut {
+		t.Fatalf("expected LTECut=true")
+	}
+	waitForEvent(t, ch, "chaos_state", time.Second)
+
+	state, err := gw.IngestFrames(ds.Frames)
+	if err != nil {
+		t.Fatalf("IngestFrames during LTE cut: %v", err)
+	}
+	if state.EdgeBuffered != 13 || state.HQAccepted != 0 || state.WALBytes <= 0 {
+		t.Fatalf("unexpected state during LTE cut: %+v", state)
+	}
+	waitForEvent(t, ch, "wal_buffered", time.Second)
+
+	if _, err := os.Stat(filepath.Join(dir, "wal", "live.wal")); err != nil {
+		t.Fatalf("expected live.wal to exist: %v", err)
+	}
+
+	// Flush must restore link, replay up to 4 duplicates through WAL, and merge all 13 frames to HQ.
+	flushed, err := gw.FlushEdgeBuffer()
+	if err != nil {
+		t.Fatalf("FlushEdgeBuffer: %v", err)
+	}
+	if flushed.LTECut {
+		t.Fatalf("expected LTECut=false after flush")
+	}
+	if flushed.EdgeBuffered != 0 || flushed.HQAccepted != 13 {
+		t.Fatalf("unexpected post-flush counts: buffered=%d hq=%d", flushed.EdgeBuffered, flushed.HQAccepted)
+	}
+	if flushed.DuplicatesDropped != 4 {
+		t.Fatalf("expected 4 replayed duplicates dropped, got %d", flushed.DuplicatesDropped)
+	}
+	ev := waitForEvent(t, ch, "wal_flushed", time.Second)
+	if !strings.Contains(ev.Headline, "13") || !strings.Contains(ev.Headline, "4") {
+		t.Fatalf("expected wal_flushed headline to include recovered & dup counts, got %q", ev.Headline)
+	}
+
+	run, err := st.GetRun(LiveRunID)
+	if err != nil {
+		t.Fatalf("expected persisted %s run: %v", LiveRunID, err)
+	}
+	if run.Ingest.DuplicatesDropped != 4 || run.Verdict == nil || len(run.TelemetrySeries) == 0 {
+		t.Fatalf("unexpected persisted live run: dups=%d verdict=%v series=%d",
+			run.Ingest.DuplicatesDropped, run.Verdict, len(run.TelemetrySeries))
+	}
+}
+
+func TestGatewayPreservesWorkOrderDecisionsAcrossIngest(t *testing.T) {
+	gw, st, _, _ := newTestGateway(t)
+
+	if _, err := gw.InjectLiveFault("coolant_spike"); err != nil {
+		t.Fatalf("InjectLiveFault: %v", err)
+	}
+	run, err := st.GetRun(LiveRunID)
+	if err != nil {
+		t.Fatalf("get live run: %v", err)
+	}
+	if !hasRule(run.Alerts, "BIJIH006") || len(run.WorkOrders) == 0 {
+		t.Fatalf("expected BIJIH006 alert & draft work order, got alerts=%d wos=%d", len(run.Alerts), len(run.WorkOrders))
+	}
+
+	woID := run.WorkOrders[0].ID
+	ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
+	if _, err := ob.ApproveWithRole(woID, "shift-boss", "K3 Supervisor", "Verified coolant spike", time.Now().UTC()); err != nil {
+		t.Fatalf("approve WO: %v", err)
+	}
+	run.WorkOrders = ob.List()
+	run.AuditLog = ob.AuditLog()
+	if err := st.SaveRun(run); err != nil {
+		t.Fatalf("save approved run: %v", err)
+	}
+	auditLen := len(run.AuditLog)
+
+	// Subsequent burst must preserve approval and audit trail.
+	if _, err := gw.SendLiveBurst(sim.ScenarioNominal, 9); err != nil {
+		t.Fatalf("SendLiveBurst: %v", err)
+	}
+	after, err := st.GetRun(LiveRunID)
+	if err != nil {
+		t.Fatalf("reload live run: %v", err)
+	}
+	found := false
+	for _, wo := range after.WorkOrders {
+		if wo.ID == woID {
+			found = true
+			if wo.Status != domain.WorkOrderApproved || wo.ApprovedBy != "shift-boss" {
+				t.Fatalf("work order decision lost: %+v", wo)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("work order %s disappeared after ingest", woID)
+	}
+	if len(after.AuditLog) < auditLen || !after.AuditChainValid {
+		t.Fatalf("audit chain degraded: len=%d (prev %d) valid=%v", len(after.AuditLog), auditLen, after.AuditChainValid)
+	}
+}
+
+func TestGatewayTornWALAndRestartRecovery(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	gw, err := New(dir, st, erp.NewMockSAPServer(), nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ch, unsub := gw.Subscribe()
+	defer unsub()
+
+	ds := sim.GenerateShift(7, sim.ScenarioNominal, 2) // 26 frames
+	if _, err := gw.IngestFrames(ds.Frames); err != nil {
+		t.Fatalf("IngestFrames: %v", err)
+	}
+
+	res, err := gw.InjectTornWAL()
+	if err != nil {
+		t.Fatalf("InjectTornWAL: %v", err)
+	}
+	if res.CorruptTruncated != 1 || res.FramesRecovered != 26 || res.BytesBefore != res.BytesAfter {
+		t.Fatalf("unexpected torn WAL recovery result: %+v", res)
+	}
+	waitForEvent(t, ch, "torn_wal_recovered", time.Second)
+	if err := gw.Close(); err != nil {
+		t.Fatalf("close gateway: %v", err)
+	}
+
+	// Reopen gateway on same dataDir and verify recovered state.
+	gw2, err := New(dir, st, erp.NewMockSAPServer(), nil)
+	if err != nil {
+		t.Fatalf("reopen gateway: %v", err)
+	}
+	defer func() { _ = gw2.Close() }()
+	state := gw2.State()
+	if state.HQAccepted != 26 || state.WALBytes != res.BytesAfter {
+		t.Fatalf("unexpected state after restart: %+v", state)
+	}
+}
+
+func TestGatewaySAPChaosAndCounters(t *testing.T) {
+	gw, _, sap, _ := newTestGateway(t)
+	ch, unsub := gw.Subscribe()
+	defer unsub()
+
+	st := gw.SetSAPOutage(true)
+	if !st.SAPOutage || !sap.IsOutage() {
+		t.Fatalf("expected SAP outage active")
+	}
+	waitForEvent(t, ch, "chaos_state", time.Second)
+
+	gw.RecordSAPRetry()
+	gw.RecordSAPRetry()
+	gw.RecordSAPDLQ()
+
+	st = gw.State()
+	if st.SAPRetried != 2 || st.SAPDLQ != 1 {
+		t.Fatalf("unexpected SAP counters: retried=%d dlq=%d", st.SAPRetried, st.SAPDLQ)
+	}
+}
+
+func TestGatewayInjectLiveFaults(t *testing.T) {
+	cases := []struct {
+		kind     string
+		wantRule string
+	}{
+		{"coolant_spike", "BIJIH006"},
+		{"so2_breach", "BIJIH003"},
+		{"matte_overheat", "BIJIH017"},
+		{"oil_collapse", "BIJIH009"},
+		{"fatigue", "BIJIH001"},
+		{"vibration_ramp", "BIJIH005"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.kind, func(t *testing.T) {
+			gw, st, _, _ := newTestGateway(t)
+			if _, err := gw.InjectLiveFault(tc.kind); err != nil {
+				t.Fatalf("InjectLiveFault(%q): %v", tc.kind, err)
+			}
+			run, err := st.GetRun(LiveRunID)
+			if err != nil {
+				t.Fatalf("get live run: %v", err)
+			}
+			if !hasRule(run.Alerts, tc.wantRule) {
+				t.Fatalf("fault %q did not trigger %s; got alerts=%+v", tc.kind, tc.wantRule, run.Alerts)
+			}
+		})
+	}
+
+	gw, _, _, _ := newTestGateway(t)
+	if _, err := gw.InjectLiveFault("invalid_fault"); err == nil {
+		t.Fatalf("expected error for unknown live fault kind")
+	}
+}
+
+func TestGatewayLiveSimStartStopAndSlowSubscriber(t *testing.T) {
+	gw, _, _, _ := newTestGateway(t)
+	slowCh, slowUnsub := gw.Subscribe()
+	defer slowUnsub()
+	// Flood slow subscriber buffer before subscribing ch so EmitEvent drops without blocking slowCh.
+	for i := 0; i < 100; i++ {
+		gw.EmitEvent(LiveEvent{Type: "burst", Headline: "flood"})
+	}
+	if len(slowCh) == 0 {
+		t.Fatalf("expected slow subscriber buffer to contain events")
+	}
+
+	ch, unsub := gw.Subscribe()
+	defer unsub()
+
+	// Start with interval < 40ms to verify clamping to 40ms.
+	state := gw.StartLiveSim(sim.ScenarioNominal, 5)
+	if !state.LiveSimRunning || state.LiveSimIntervalMs != 40 || state.LiveSimScenario != string(sim.ScenarioNominal) {
+		t.Fatalf("unexpected started sim state: %+v", state)
+	}
+	waitForEvent(t, ch, "sim_state", time.Second)
+	for i := 0; i < 3; i++ {
+		waitForEvent(t, ch, "tick", 3*time.Second)
+	}
+
+	stopped := gw.StopLiveSim()
+	if stopped.LiveSimRunning || stopped.LiveSimTick < 3 || stopped.HQAccepted < 39 {
+		t.Fatalf("unexpected stopped sim state: %+v", stopped)
+	}
+}

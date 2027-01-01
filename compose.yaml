@@ -1,0 +1,17 @@
+services:
+  bijih:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - bijih-data:/data
+    healthcheck:
+      test: ["CMD", "/bijih", "healthcheck", "--url", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  bijih-data:

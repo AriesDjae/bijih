@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,7 @@ type PipelineInput struct {
 	MassBalance     *domain.MassBalanceInput
 	WALDir          string
 	SimulateTornWAL bool
+	ExpectAllAssets bool
 	Now             time.Time
 }
 
@@ -125,7 +127,12 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 	ingestStats.WALBytes = recStats.WALBytes
 
 	engine := rules.NewEngine(assets)
-	alerts, assetSummaries := engine.EvaluateStream(replayed, ingestStats.DuplicatesDropped)
+	alerts, assetSummaries, telemetrySeries := engine.EvaluateStreamWithOptions(
+		replayed,
+		ingestStats.DuplicatesDropped,
+		ingestStats.DuplicatesByAsset,
+		rules.EvaluateOptions{ExpectAllAssets: in.ExpectAllAssets},
+	)
 
 	var reconReport *domain.MassBalanceReport
 	if in.MassBalance != nil {
@@ -135,6 +142,7 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		}
 		reconReport = &mb
 		alerts = append(alerts, mb.Alerts...)
+		assetSummaries = rules.ApplyAlertsToAssetSummaries(assetSummaries, mb.Alerts)
 	}
 
 	slices.SortFunc(alerts, func(a, b domain.Alert) int {
@@ -158,7 +166,7 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		chainValid = false
 	}
 
-	return domain.ShiftRun{
+	run := domain.ShiftRun{
 		RunID:           runID,
 		ShiftID:         shiftID,
 		Scenario:        in.Scenario,
@@ -170,13 +178,30 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		Alerts:          alerts,
 		WorkOrders:      outbox.List(),
 		Reconciliation:  reconReport,
+		TelemetrySeries: telemetrySeries,
 		AuditLog:        auditLog,
 		AuditChainValid: chainValid,
-	}, nil
+	}
+	verdict := domain.BuildShiftVerdict(run)
+	run.Verdict = &verdict
+	return run, nil
 }
 
 // ApplyWorkOrderAction executes an audited SAP PM work-order transition inside the store.
 func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return ApplyWorkOrderActionWithSAP(context.Background(), st, nil, runID, orderID, action, actor, "", note, now, nil)
+}
+
+// ApplyWorkOrderActionWithSAP executes an audited SAP PM work-order transition with role attribution,
+// P1 Separation of Duties, and Mock SAP S/4HANA OData delivery/DLQ replay support.
+func ApplyWorkOrderActionWithSAP(
+	ctx context.Context,
+	st *store.Store,
+	sap *erp.MockSAPServer,
+	runID, orderID, action, actor, role, note string,
+	now time.Time,
+	onProgress func(erp.DeliveryProgress),
+) (domain.WorkOrder, error) {
 	if strings.TrimSpace(actor) == "" {
 		actor = "shift-supervisor"
 	}
@@ -192,15 +217,17 @@ func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note s
 		)
 		switch strings.ToLower(strings.TrimSpace(action)) {
 		case "approve":
-			wo, err = ob.Approve(orderID, actor, note, now)
+			wo, err = ob.ApproveWithRole(orderID, actor, role, note, now)
 		case "dispatch":
-			wo, err = ob.Dispatch(orderID, actor, note, now)
+			wo, err = ob.DispatchToSAP(ctx, orderID, actor, role, note, now, sap, onProgress)
+		case "replay_dlq", "replay-dlq":
+			wo, err = ob.ReplayDLQ(ctx, orderID, actor, role, note, now, sap, onProgress)
 		case "close":
-			wo, err = ob.Close(orderID, actor, note, now)
+			wo, err = ob.CloseWithRole(orderID, actor, role, note, now)
 		case "reject":
-			wo, err = ob.Reject(orderID, actor, note, now)
+			wo, err = ob.RejectWithRole(orderID, actor, role, note, now)
 		default:
-			return fmt.Errorf("invalid work-order action %q (expected approve, dispatch, close, or reject)", action)
+			return fmt.Errorf("invalid work-order action %q (expected approve, dispatch, replay_dlq, close, or reject)", action)
 		}
 		if err != nil {
 			return err

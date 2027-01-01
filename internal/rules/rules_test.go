@@ -894,4 +894,51 @@ func TestRulesV2Upgrades(t *testing.T) {
 			t.Fatalf("ApplyAlertsToAssetSummaries mutated caller slice")
 		}
 	})
+
+	t.Run("ApplyAlertsToAssetSummariesHighOverridesMediumWarning", func(t *testing.T) {
+		assets := []domain.Asset{
+			{ID: "CR-PRI-01", Name: "Primary Crusher", Kind: domain.AssetCrusher, Zone: domain.ZoneCrushing},
+		}
+		base := []domain.AssetHealthSummary{{
+			Asset:             assets[0],
+			Status:            "WARNING",
+			HealthScore:       96,
+			AlertCount:        1,
+			WorstAlertSummary: "Medium sensor note",
+			WorstMetricLabel:  "Sensor",
+		}}
+
+		highRecon := []domain.Alert{{
+			ID:            "ALT-REC-HIGH",
+			RuleID:        "BIJIH013",
+			RuleTitle:     "Pit-to-Crusher Haulage Tonnage Variance",
+			Severity:      domain.SeverityHigh,
+			AssetID:       "CR-PRI-01",
+			MetricName:    "haulage_variance_pct",
+			ObservedValue: 5.2,
+			Unit:          "%",
+		}}
+		gotHigh := rules.ApplyAlertsToAssetSummaries(base, highRecon)
+		if gotHigh[0].WorstMetricLabel != "Haulage Balance" {
+			t.Fatalf("expected HIGH reconciliation alert to replace MEDIUM WARNING summary, got %q (%q)",
+				gotHigh[0].WorstMetricLabel, gotHigh[0].WorstAlertSummary)
+		}
+
+		// A MEDIUM alert must NOT replace an existing HIGH alert on a WARNING asset.
+		medRecon := []domain.Alert{{
+			ID:            "ALT-REC-MED",
+			RuleID:        "BIJIH013",
+			RuleTitle:     "Pit-to-Crusher Haulage Tonnage Variance",
+			Severity:      domain.SeverityMedium,
+			AssetID:       "CR-PRI-01",
+			MetricName:    "haulage_variance_pct",
+			ObservedValue: 3.8,
+			Unit:          "%",
+		}}
+		gotMed := rules.ApplyAlertsToAssetSummaries(gotHigh, medRecon)
+		if gotMed[0].WorstMetricLabel != "Haulage Balance" || gotMed[0].WorstAlertSummary != gotHigh[0].WorstAlertSummary {
+			t.Fatalf("MEDIUM alert should not replace existing HIGH summary, got %q (%q)",
+				gotMed[0].WorstMetricLabel, gotMed[0].WorstAlertSummary)
+		}
+	})
 }

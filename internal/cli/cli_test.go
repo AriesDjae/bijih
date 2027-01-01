@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AriesDjae/bijih/internal/domain"
+	"github.com/AriesDjae/bijih/internal/erp"
 	"github.com/AriesDjae/bijih/internal/sim"
 	"github.com/AriesDjae/bijih/internal/spool"
+	"github.com/AriesDjae/bijih/internal/store"
 )
 
 func TestCLIDemoAndPersistence(t *testing.T) {
@@ -154,5 +159,216 @@ func TestCLIPathTraversalRejectionAndDemoRerunCleanliness(t *testing.T) {
 		if !strings.Contains(stdout.String(), "Baseline Nominal Shift (demo-nominal-s42): Health=100/100 | Alerts=0") {
 			t.Fatalf("demo pass %d nominal shift polluted:\n%s", pass, stdout.String())
 		}
+	}
+}
+
+func TestPipelineReconciliationRollUpVerdictAndSeries(t *testing.T) {
+	ds := sim.GenerateShift(42, sim.ScenarioFaultShift, 30)
+	run, err := EvaluateAndSpool(PipelineInput{
+		RunID:           "rollup-fault",
+		ShiftID:         ds.ShiftID,
+		Scenario:        string(ds.Scenario),
+		Seed:            42,
+		Assets:          ds.Assets,
+		Frames:          ds.Frames,
+		MassBalance:     &ds.MassBalance,
+		ExpectAllAssets: true,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAndSpool fault: %v", err)
+	}
+	if run.Verdict == nil || run.Verdict.Level != domain.VerdictCritical {
+		t.Fatalf("expected CRITICAL verdict, got %+v", run.Verdict)
+	}
+	if len(run.TelemetrySeries) == 0 {
+		t.Fatalf("expected populated TelemetrySeries")
+	}
+	byID := make(map[string]domain.AssetHealthSummary, len(run.Assets))
+	for _, a := range run.Assets {
+		byID[a.Asset.ID] = a
+	}
+	for _, id := range []string{"CR-PRI-01", "ML-FLOT-01"} {
+		s, ok := byID[id]
+		if !ok || s.AlertCount == 0 || s.Status == "HEALTHY" {
+			t.Fatalf("expected reconciliation alert rolled into %s, got %+v", id, s)
+		}
+	}
+
+	smDS := sim.GenerateShift(42, sim.ScenarioSmelterUpset, 30)
+	smRun, err := EvaluateAndSpool(PipelineInput{
+		RunID:           "rollup-smelter",
+		ShiftID:         smDS.ShiftID,
+		Scenario:        string(smDS.Scenario),
+		Seed:            42,
+		Assets:          smDS.Assets,
+		Frames:          smDS.Frames,
+		MassBalance:     &smDS.MassBalance,
+		ExpectAllAssets: true,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAndSpool smelter_upset: %v", err)
+	}
+	foundBIJIH018 := false
+	for _, a := range smRun.Alerts {
+		if a.RuleID == "BIJIH018" {
+			foundBIJIH018 = true
+		}
+	}
+	if !foundBIJIH018 {
+		t.Fatalf("expected BIJIH018 in smelter_upset run")
+	}
+}
+
+func TestWorkOrderActionWithSAPOutageDLQAndReplay(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"ingest", "--scenario", "fault_shift", "--data-dir", dir, "--run-id", "sap-test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ingest failed: %d %s", code, stderr.String())
+	}
+
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	run, err := st.GetRun("sap-test")
+	if err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	if len(run.WorkOrders) == 0 {
+		t.Fatalf("expected draft work orders")
+	}
+	woID := run.WorkOrders[0].ID
+	sap := erp.NewMockSAPServer()
+
+	// Approve with role via CLI --role flag.
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{
+		"workorder", "approve", "--data-dir", dir, "--run", "sap-test",
+		"--id", woID, "--actor", "k3-sup", "--role", "K3 Supervisor", "--note", "Approved",
+	}, &stdout, &stderr); code != 0 {
+		t.Fatalf("workorder approve failed: %d %s", code, stderr.String())
+	}
+
+	// Same-actor P1 dispatch must fail (SoD).
+	if _, err := ApplyWorkOrderActionWithSAP(context.Background(), st, sap, "sap-test", woID, "dispatch", "k3-sup", "K3 Supervisor", "bad", time.Now().UTC(), nil); err == nil {
+		t.Fatalf("expected SoD rejection for same-actor P1 dispatch")
+	}
+
+	// Dispatch during SAP outage -> FAILED_DLQ after retries.
+	sap.SetOutage(true)
+	var progressCount int
+	wo, err := ApplyWorkOrderActionWithSAP(context.Background(), st, sap, "sap-test", woID, "dispatch", "maint-planner", "Planner", "try during outage", time.Now().UTC(), func(erp.DeliveryProgress) {
+		progressCount++
+	})
+	if err != nil {
+		t.Fatalf("dispatch during outage returned error: %v", err)
+	}
+	if wo.Status != domain.WorkOrderDLQ || progressCount != 3 {
+		t.Fatalf("expected FAILED_DLQ with 3 attempts, got status=%s progress=%d", wo.Status, progressCount)
+	}
+
+	// Restore SAP and replay DLQ -> DISPATCHED.
+	sap.SetOutage(false)
+	wo, err = ApplyWorkOrderActionWithSAP(context.Background(), st, sap, "sap-test", woID, "replay_dlq", "maint-planner", "Planner", "replay", time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatalf("replay_dlq failed: %v", err)
+	}
+	if wo.Status != domain.WorkOrderDispatched || !strings.HasPrefix(wo.ExternalERPOrderID, "SAP-PM-") {
+		t.Fatalf("expected DISPATCHED with SAP-PM ID, got %+v", wo)
+	}
+}
+
+func TestCLISmelterUpsetHandoverAndServeSeeding(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+
+	if code := Run(context.Background(), []string{
+		"ingest", "--scenario", "smelter_upset", "--data-dir", dir,
+		"--run-id", "smelt-1", "--format", "handover",
+	}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ingest smelter_upset handover failed: %d %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Shift Handover Brief") {
+		t.Fatalf("expected handover markdown, got:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{
+		"report", "--data-dir", dir, "--run", "smelt-1", "--format", "handover",
+	}, &stdout, &stderr); code != 0 {
+		t.Fatalf("report handover failed: %d %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Shift Handover Brief") {
+		t.Fatalf("expected handover report, got:\n%s", stdout.String())
+	}
+
+	// Verify serve seeds nominal, fault_shift, and smelter_upset into an empty store.
+	serveDir := filepath.Join(dir, "serve-store")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		var out, errBuf bytes.Buffer
+		done <- Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--data-dir", serveDir}, &out, &errBuf)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := store.Open(serveDir); err == nil {
+			if runs, err := st.ListRuns(); err == nil && len(runs) >= 3 {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("serve exited %d", code)
+	}
+	st, err := store.Open(serveDir)
+	if err != nil {
+		t.Fatalf("open serve store: %v", err)
+	}
+	for _, id := range []string{"seed-nominal", "seed-fault-shift", "seed-smelter-upset"} {
+		if _, err := st.GetRun(id); err != nil {
+			t.Fatalf("expected seeded run %s: %v", id, err)
+		}
+	}
+
+	// Verify demo also persists demo-smelter-upset-s42.
+	demoDir := filepath.Join(dir, "demo-3")
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"demo", "--data-dir", demoDir, "--seed", "42"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("demo failed: %d %s", code, stderr.String())
+	}
+	dst, err := store.Open(demoDir)
+	if err != nil {
+		t.Fatalf("open demo store: %v", err)
+	}
+	if _, err := dst.GetRun("demo-smelter-upset-s42"); err != nil {
+		t.Fatalf("expected demo-smelter-upset-s42 persisted: %v", err)
+	}
+}
+
+func TestCLIHealthcheck(t *testing.T) {
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okSrv.Close()
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"healthcheck", "--url", okSrv.URL}, &stdout, &stderr); code != 0 {
+		t.Fatalf("expected healthcheck exit 0 on 200 OK, got %d (%s)", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"healthcheck", "--url", failSrv.URL}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected healthcheck exit 1 on 503, got %d", code)
 	}
 }
