@@ -1,6 +1,6 @@
 # Bijih Offline Benchmark Report
 
-Generated deterministically by `bijih bench` on `2026-12-31T01:22:02Z`.
+Generated deterministically by `bijih bench` on `2027-01-01T16:06:47Z`.
 
 ## Environment
 
@@ -13,15 +13,16 @@ Generated deterministically by `bijih bench` on `2026-12-31T01:22:02Z`.
 
 | Benchmark | Metric | Measured |
 | --- | --- | ---: |
-| End-to-End OT Ingest + CRC32C WAL + Dedup + Rules | Total frames processed (`25000` unique + `2500` dupes) | **333.0 ms** (**82588 frames/s**) |
+| End-to-End OT Ingest + CRC32C WAL + Dedup + Rules | Total frames processed (`25000` unique + `2500` dupes) | **792.2 ms** (**34712 frames/s**) |
 | Idempotent Deduplication | Duplicates dropped | **2500 / 2500** |
 | WAL Disk Footprint | CRC32C-framed binary WAL size | **9.81 MiB** |
-| Crash & Torn-Write WAL Recovery | Frames recovered cleanly (`1` corrupt tail truncated) | **10000 / 10000** in **158.10 ms** |
-| Multi-Seed Nominal Shifts (`5` seeds) | False alarms | **0** |
-| Multi-Seed Fault Shifts (`5` seeds, `BIJIH001`–`BIJIH016`) | Planted fault recall | **80 / 80 (100.0%)** |
-| SAP PM Governance Audit Trail | Valid SHA-256 hash chains | **5 / 5** |
-| Exact Integer Mass-Balance Reconciliation | `10000` shift reconciliations | **63.58 ms** (**157279 ops/s**) |
-| Runtime Memory Snapshot | HeapAlloc / Sys | **1.34 MiB / 36.95 MiB** |
+| Durable WAL Fsync Latency (`SyncOnAppend: true`, `50` appends) | p50 / p95 / p99 | **1.71 ms / 4.56 ms / 5.88 ms** |
+| Crash & Torn-Write WAL Recovery | Frames recovered cleanly (`1` corrupt tail truncated) | **10000 / 10000** in **281.82 ms** |
+| Multi-Seed Nominal Shifts via WAL (`5` seeds) | False alarms | **0** |
+| Multi-Seed Fault Shifts via WAL (`5` seeds, `BIJIH001`–`BIJIH018`) | Planted fault recall | **90 / 90 (100.0%)** |
+| SAP PM Governance Audit Trail | Valid SHA-256 hash chains | **10 / 10** |
+| Exact Integer Mass-Balance Reconciliation | `10000` shift reconciliations | **134.08 ms** (**74583 ops/s**) |
+| Runtime Memory Snapshot | HeapAlloc / Sys | **1.90 MiB / 49.21 MiB** |
 
 ## Honest Scope & Limits
 
