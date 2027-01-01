@@ -38,21 +38,35 @@ var (
 	crc32cTable = crc32.MakeTable(crc32.Castagnoli)
 )
 
-// Spool is a thread-safe, crash-recoverable WAL spool with idempotent deduplication.
-type Spool struct {
-	mu     sync.Mutex
-	path   string
-	file   *os.File
-	offset int64
-	seen   map[string]struct{}
-	stats  domain.IngestStats
-	closed bool
+// Options configures optional WAL durability and bounded deduplication behavior.
+type Options struct {
+	SyncOnAppend   bool
+	MaxDedupWindow int // 0 = unlimited; >0 evicts oldest dedup keys FIFO ring
 }
 
-// Open opens or creates a WAL spool file at path, scans existing records to rebuild
+// Spool is a thread-safe, crash-recoverable WAL spool with idempotent deduplication.
+type Spool struct {
+	mu        sync.Mutex
+	path      string
+	file      *os.File
+	opts      Options
+	offset    int64
+	seen      map[string]struct{}
+	seenOrder []string
+	seenHead  int
+	stats     domain.IngestStats
+	closed    bool
+}
+
+// Open opens or creates a WAL spool file at path with default options.
+func Open(path string) (*Spool, domain.IngestStats, error) {
+	return OpenWithOptions(path, Options{})
+}
+
+// OpenWithOptions opens or creates a WAL spool file at path, scans existing records to rebuild
 // the deduplication index, and truncates any torn write or CRC32C-corrupted tail
 // back to the last known valid frame boundary.
-func Open(path string) (*Spool, domain.IngestStats, error) {
+func OpenWithOptions(path string, opts Options) (*Spool, domain.IngestStats, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, domain.IngestStats{}, errors.New("spool path cannot be empty")
 	}
@@ -77,9 +91,14 @@ func Open(path string) (*Spool, domain.IngestStats, error) {
 		return nil, domain.IngestStats{}, fmt.Errorf("stat spool file: %w", err)
 	}
 
+	s := &Spool{
+		path: cleanPath,
+		file: f,
+		opts: opts,
+		seen: make(map[string]struct{}),
+	}
+
 	fileSize := info.Size()
-	seen := make(map[string]struct{})
-	var stats domain.IngestStats
 	var validOffset int64
 	corruptTail := false
 
@@ -133,21 +152,21 @@ func Open(path string) (*Spool, domain.IngestStats, error) {
 		}
 
 		validOffset += frameSize
-		stats.FramesRead++
+		s.stats.FramesRead++
 		key := domain.DedupKey(frame.AssetID, frame.EventID)
-		if _, exists := seen[key]; exists {
-			stats.DuplicatesDropped++
+		if _, exists := s.seen[key]; exists {
+			s.recordDuplicateLocked(frame.AssetID)
 		} else {
-			seen[key] = struct{}{}
-			stats.FramesAccepted++
+			s.recordSeenLocked(key)
+			s.stats.FramesAccepted++
 			if frame.BufferedReplay {
-				stats.BufferedReplayed++
+				s.stats.BufferedReplayed++
 			}
 		}
 	}
 
 	if corruptTail {
-		stats.CorruptFramesTrunc++
+		s.stats.CorruptFramesTrunc++
 		if err := f.Truncate(validOffset); err != nil {
 			_ = f.Close()
 			return nil, domain.IngestStats{}, fmt.Errorf("truncate corrupt spool tail: %w", err)
@@ -162,16 +181,10 @@ func Open(path string) (*Spool, domain.IngestStats, error) {
 		_ = f.Close()
 		return nil, domain.IngestStats{}, fmt.Errorf("seek spool to valid offset: %w", err)
 	}
-	stats.WALBytes = validOffset
+	s.offset = validOffset
+	s.stats.WALBytes = validOffset
 
-	s := &Spool{
-		path:   cleanPath,
-		file:   f,
-		offset: validOffset,
-		seen:   seen,
-		stats:  stats,
-	}
-	return s, stats, nil
+	return s, s.cloneStatsLocked(), nil
 }
 
 // Append validates and appends a single telemetry frame to the WAL.
@@ -182,7 +195,16 @@ func (s *Spool) Append(f domain.TelemetryFrame) (bool, error) {
 	if s.closed {
 		return false, ErrSpoolClosed
 	}
-	return s.appendLocked(f)
+	accepted, err := s.appendLocked(f)
+	if err != nil || !accepted {
+		return accepted, err
+	}
+	if s.opts.SyncOnAppend {
+		if err := s.file.Sync(); err != nil {
+			return true, fmt.Errorf("sync spool record: %w", err)
+		}
+	}
+	return true, nil
 }
 
 func (s *Spool) appendLocked(f domain.TelemetryFrame) (bool, error) {
@@ -193,7 +215,7 @@ func (s *Spool) appendLocked(f domain.TelemetryFrame) (bool, error) {
 	key := domain.DedupKey(f.AssetID, f.EventID)
 	if _, exists := s.seen[key]; exists {
 		s.stats.FramesRead++
-		s.stats.DuplicatesDropped++
+		s.recordDuplicateLocked(f.AssetID)
 		return false, nil
 	}
 
@@ -222,7 +244,7 @@ func (s *Spool) appendLocked(f domain.TelemetryFrame) (bool, error) {
 	}
 
 	s.offset += int64(len(record))
-	s.seen[key] = struct{}{}
+	s.recordSeenLocked(key)
 	s.stats.FramesRead++
 	s.stats.FramesAccepted++
 	if f.BufferedReplay {
@@ -238,19 +260,19 @@ func (s *Spool) AppendBatch(frames []domain.TelemetryFrame) (domain.IngestStats,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return s.stats, ErrSpoolClosed
+		return s.cloneStatsLocked(), ErrSpoolClosed
 	}
 
 	for i, frame := range frames {
 		if _, err := s.appendLocked(frame); err != nil {
 			_ = s.file.Sync()
-			return s.stats, fmt.Errorf("append frame %d: %w", i, err)
+			return s.cloneStatsLocked(), fmt.Errorf("append frame %d: %w", i, err)
 		}
 	}
 	if err := s.file.Sync(); err != nil {
-		return s.stats, fmt.Errorf("sync spool batch: %w", err)
+		return s.cloneStatsLocked(), fmt.Errorf("sync spool batch: %w", err)
 	}
-	return s.stats, nil
+	return s.cloneStatsLocked(), nil
 }
 
 // Replay reads every frame from offset 0 through the current valid WAL end,
@@ -338,7 +360,40 @@ func (s *Spool) Close() error {
 func (s *Spool) Stats() domain.IngestStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stats
+	return s.cloneStatsLocked()
+}
+
+func (s *Spool) recordSeenLocked(key string) {
+	if max := s.opts.MaxDedupWindow; max > 0 {
+		if len(s.seenOrder) < max {
+			s.seenOrder = append(s.seenOrder, key)
+		} else {
+			oldest := s.seenOrder[s.seenHead]
+			delete(s.seen, oldest)
+			s.seenOrder[s.seenHead] = key
+			s.seenHead = (s.seenHead + 1) % max
+		}
+	}
+	s.seen[key] = struct{}{}
+}
+
+func (s *Spool) recordDuplicateLocked(assetID string) {
+	s.stats.DuplicatesDropped++
+	if s.stats.DuplicatesByAsset == nil {
+		s.stats.DuplicatesByAsset = make(map[string]int)
+	}
+	s.stats.DuplicatesByAsset[assetID]++
+}
+
+func (s *Spool) cloneStatsLocked() domain.IngestStats {
+	out := s.stats
+	if s.stats.DuplicatesByAsset != nil {
+		out.DuplicatesByAsset = make(map[string]int, len(s.stats.DuplicatesByAsset))
+		for k, v := range s.stats.DuplicatesByAsset {
+			out.DuplicatesByAsset[k] = v
+		}
+	}
+	return out
 }
 
 // ReadNDJSON decodes newline-delimited JSON telemetry frames from r using a

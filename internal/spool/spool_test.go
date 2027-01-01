@@ -46,7 +46,7 @@ func TestRoundtripAppendReopenReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open new spool: %v", err)
 	}
-	if openStats != (domain.IngestStats{}) {
+	if !reflect.DeepEqual(openStats, domain.IngestStats{}) {
 		t.Fatalf("expected zero stats on new spool, got %+v", openStats)
 	}
 
@@ -84,10 +84,10 @@ func TestRoundtripAppendReopenReplay(t *testing.T) {
 	}
 	defer func() { _ = sp2.Close() }()
 
-	if reopenStats != batchStats {
+	if !reflect.DeepEqual(reopenStats, batchStats) {
 		t.Fatalf("reopen stats mismatch: got %+v, want %+v", reopenStats, batchStats)
 	}
-	if sp2.Stats() != reopenStats {
+	if !reflect.DeepEqual(sp2.Stats(), reopenStats) {
 		t.Fatalf("Stats() mismatch: got %+v, want %+v", sp2.Stats(), reopenStats)
 	}
 
@@ -544,5 +544,138 @@ func TestOversizedInvalidAndClosedRejection(t *testing.T) {
 	}
 	if err := sp.Replay(func(domain.TelemetryFrame) error { return nil }); !errors.Is(err, ErrSpoolClosed) {
 		t.Fatalf("expected ErrSpoolClosed on Replay, got %v", err)
+	}
+}
+
+func TestOpenWithOptionsDedupByAssetAndBoundedWindow(t *testing.T) {
+	walPath := filepath.Join(t.TempDir(), "bounded.wal")
+	sp, _, err := OpenWithOptions(walPath, Options{
+		SyncOnAppend:   true,
+		MaxDedupWindow: 2,
+	})
+	if err != nil {
+		t.Fatalf("OpenWithOptions: %v", err)
+	}
+
+	f1 := makeTestFrame("HT-793-01", "evt-1", 1, false)
+	f2 := makeTestFrame("HT-793-02", "evt-2", 2, false)
+	f3 := makeTestFrame("HT-793-03", "evt-3", 3, false)
+
+	if ok, err := sp.Append(f1); err != nil || !ok {
+		t.Fatalf("append f1: ok=%v err=%v", ok, err)
+	}
+	if ok, err := sp.Append(f2); err != nil || !ok {
+		t.Fatalf("append f2: ok=%v err=%v", ok, err)
+	}
+	// Duplicate within window dropped and attributed per asset.
+	if ok, err := sp.Append(f1); err != nil || ok {
+		t.Fatalf("dup f1 should be dropped: ok=%v err=%v", ok, err)
+	}
+	// Pushing f3 evicts f1 from FIFO dedup ring (window=2 now holds f2, f3).
+	if ok, err := sp.Append(f3); err != nil || !ok {
+		t.Fatalf("append f3: ok=%v err=%v", ok, err)
+	}
+	if ok, err := sp.Append(f2); err != nil || ok {
+		t.Fatalf("dup f2 should still be dropped: ok=%v err=%v", ok, err)
+	}
+	if ok, err := sp.Append(f1); err != nil || !ok {
+		t.Fatalf("evicted f1 should be re-accepted after FIFO eviction: ok=%v err=%v", ok, err)
+	}
+
+	st := sp.Stats()
+	if st.DuplicatesDropped != 2 || st.DuplicatesByAsset["HT-793-01"] != 1 || st.DuplicatesByAsset["HT-793-02"] != 1 {
+		t.Fatalf("unexpected DuplicatesByAsset stats: %+v", st)
+	}
+	// Deep-copy guard: mutating returned map must not alter spool internal state.
+	st.DuplicatesByAsset["HT-793-01"] = 999
+	if sp.Stats().DuplicatesByAsset["HT-793-01"] != 1 {
+		t.Fatalf("Stats() returned aliased DuplicatesByAsset map")
+	}
+	if err := sp.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Reopen with unlimited dedup window: counts duplicates already on disk per asset.
+	sp2, reopenStats, err := OpenWithOptions(walPath, Options{})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = sp2.Close() }()
+	if reopenStats.DuplicatesDropped != 1 || reopenStats.DuplicatesByAsset["HT-793-01"] != 1 {
+		t.Fatalf("expected reopen duplicate attribution for re-appended f1, got %+v", reopenStats)
+	}
+}
+
+func TestCSVParseAndTemplates(t *testing.T) {
+	csvBytes := SampleCSVTemplate()
+	csvFrames, err := ParseCSV(bytes.NewReader(csvBytes))
+	if err != nil {
+		t.Fatalf("ParseCSV(SampleCSVTemplate): %v", err)
+	}
+	if len(csvFrames) != 16 {
+		t.Fatalf("SampleCSVTemplate rows = %d, want 16", len(csvFrames))
+	}
+
+	ndjsonBytes := SampleNDJSONTemplate()
+	ndjsonFrames, err := ReadNDJSON(bytes.NewReader(ndjsonBytes))
+	if err != nil {
+		t.Fatalf("ReadNDJSON(SampleNDJSONTemplate): %v", err)
+	}
+	if len(ndjsonFrames) != 16 {
+		t.Fatalf("SampleNDJSONTemplate lines = %d, want 16", len(ndjsonFrames))
+	}
+
+	// Minimal header with BOM, omitted optional defaults, empty numeric cells stay nil.
+	minimal := "\xef\xbb\xbfasset_id,timestamp,coolant_temp_c\nHT-793-03,2026-12-31T01:00:00Z,91.5\nHT-793-03,2026-12-31T01:01:00Z,\n"
+	parsed, err := ParseCSV(strings.NewReader(minimal))
+	if err != nil {
+		t.Fatalf("ParseCSV minimal: %v", err)
+	}
+	if len(parsed) != 2 {
+		t.Fatalf("minimal len = %d, want 2", len(parsed))
+	}
+	if parsed[0].EventID == "" || parsed[0].ShiftID != "UPLOAD-SHIFT" || !parsed[0].Running {
+		t.Fatalf("defaults not populated: %+v", parsed[0])
+	}
+	if !parsed[0].ReceivedAt.Equal(parsed[0].Timestamp.Add(2 * time.Second)) {
+		t.Fatalf("received_at = %v, want +2s", parsed[0].ReceivedAt)
+	}
+	if parsed[0].CoolantTempC == nil || *parsed[0].CoolantTempC != 91.5 {
+		t.Fatalf("coolant_temp_c = %v, want 91.5", parsed[0].CoolantTempC)
+	}
+	if parsed[1].CoolantTempC != nil || parsed[1].PayloadTonnes != nil {
+		t.Fatalf("empty optional cells should stay nil: %+v", parsed[1])
+	}
+	// Deterministic event_id generation.
+	parsedAgain, _ := ParseCSV(strings.NewReader(minimal))
+	if parsed[0].EventID != parsedAgain[0].EventID {
+		t.Fatalf("event_id not deterministic: %s vs %s", parsed[0].EventID, parsedAgain[0].EventID)
+	}
+
+	// Rejection cases: missing asset_id, missing timestamp, NaN/Inf, >50,000 rows.
+	if _, err := ParseCSV(strings.NewReader("timestamp\n2026-12-31T01:00:00Z\n")); err == nil {
+		t.Fatal("expected error when asset_id column missing")
+	}
+	if _, err := ParseCSV(strings.NewReader("asset_id\nHT-793-01\n")); err == nil {
+		t.Fatal("expected error when timestamp column missing")
+	}
+	if _, err := ParseCSV(strings.NewReader("asset_id,timestamp,coolant_temp_c\nHT-793-01,2026-12-31T01:00:00Z,NaN\n")); err == nil {
+		t.Fatal("expected error for NaN coolant_temp_c")
+	}
+	if _, err := ParseCSV(strings.NewReader("asset_id,timestamp,coolant_temp_c\nHT-793-01,2026-12-31T01:00:00Z,+Inf\n")); err == nil {
+		t.Fatal("expected error for +Inf coolant_temp_c")
+	}
+	if _, err := ParseCSV(nil); err == nil {
+		t.Fatal("expected error for nil CSV reader")
+	}
+
+	var bigCSV strings.Builder
+	bigCSV.WriteString("asset_id,timestamp\n")
+	row := "HT-793-01,2026-12-31T01:00:00Z\n"
+	for i := 0; i < 50_001; i++ {
+		bigCSV.WriteString(row)
+	}
+	if _, err := ParseCSV(strings.NewReader(bigCSV.String())); err == nil {
+		t.Fatal("expected error for CSV exceeding 50,000 rows")
 	}
 }

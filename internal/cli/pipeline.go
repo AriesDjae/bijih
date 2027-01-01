@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,7 @@ type PipelineInput struct {
 	MassBalance     *domain.MassBalanceInput
 	WALDir          string
 	SimulateTornWAL bool
+	ExpectAllAssets bool
 	Now             time.Time
 }
 
@@ -125,7 +127,12 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 	ingestStats.WALBytes = recStats.WALBytes
 
 	engine := rules.NewEngine(assets)
-	alerts, assetSummaries := engine.EvaluateStream(replayed, ingestStats.DuplicatesDropped)
+	alerts, assetSummaries, telemetrySeries := engine.EvaluateStreamWithOptions(
+		replayed,
+		ingestStats.DuplicatesDropped,
+		ingestStats.DuplicatesByAsset,
+		rules.EvaluateOptions{ExpectAllAssets: in.ExpectAllAssets},
+	)
 
 	var reconReport *domain.MassBalanceReport
 	if in.MassBalance != nil {
@@ -135,6 +142,7 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		}
 		reconReport = &mb
 		alerts = append(alerts, mb.Alerts...)
+		assetSummaries = rules.ApplyAlertsToAssetSummaries(assetSummaries, mb.Alerts)
 	}
 
 	slices.SortFunc(alerts, func(a, b domain.Alert) int {
@@ -158,7 +166,7 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		chainValid = false
 	}
 
-	return domain.ShiftRun{
+	run := domain.ShiftRun{
 		RunID:           runID,
 		ShiftID:         shiftID,
 		Scenario:        in.Scenario,
@@ -170,19 +178,92 @@ func EvaluateAndSpool(in PipelineInput) (domain.ShiftRun, error) {
 		Alerts:          alerts,
 		WorkOrders:      outbox.List(),
 		Reconciliation:  reconReport,
+		TelemetrySeries: telemetrySeries,
 		AuditLog:        auditLog,
 		AuditChainValid: chainValid,
-	}, nil
+	}
+	verdict := domain.BuildShiftVerdict(run)
+	run.Verdict = &verdict
+	return run, nil
 }
 
 // ApplyWorkOrderAction executes an audited SAP PM work-order transition inside the store.
 func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note string, now time.Time) (domain.WorkOrder, error) {
+	return ApplyWorkOrderActionWithSAP(context.Background(), st, nil, runID, orderID, action, actor, "", note, now, nil)
+}
+
+// ApplyWorkOrderActionWithSAP executes an audited SAP PM work-order transition with role attribution,
+// P1 Separation of Duties, and Mock SAP S/4HANA OData delivery/DLQ replay support.
+// Dispatch and DLQ replay use a 3-phase transactional flow so the store and cross-process
+// lock are never held during SAP OData delivery or retry backoff sleeps.
+func ApplyWorkOrderActionWithSAP(
+	ctx context.Context,
+	st *store.Store,
+	sap *erp.MockSAPServer,
+	runID, orderID, action, actor, role, note string,
+	now time.Time,
+	onProgress func(erp.DeliveryProgress),
+) (domain.WorkOrder, error) {
 	if strings.TrimSpace(actor) == "" {
 		actor = "shift-supervisor"
 	}
-	if now.IsZero() {
+	callerNowZero := now.IsZero()
+	if callerNowZero {
 		now = time.Now().UTC()
 	}
+
+	normalized := strings.ToLower(strings.TrimSpace(action))
+	switch normalized {
+	case "dispatch", "replay_dlq", "replay-dlq":
+		fromDLQOnly := normalized != "dispatch"
+
+		// Phase 1 (brief store lock): validate status & P1 SoD, transition to DELIVERING, persist.
+		var snapshot domain.WorkOrder
+		_, err := st.UpdateRun(runID, func(run *domain.ShiftRun) error {
+			ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
+			wo, _, err := ob.BeginDelivery(orderID, actor, role, fromDLQOnly, now)
+			if err != nil {
+				return err
+			}
+			snapshot = wo
+			run.WorkOrders = ob.List()
+			run.AuditLog = ob.AuditLog()
+			valid, vErr := erp.VerifyAuditChain(run.AuditLog)
+			run.AuditChainValid = vErr == nil && valid
+			return nil
+		})
+		if err != nil {
+			return domain.WorkOrder{}, err
+		}
+
+		// Phase 2 (NO store lock held): execute SAP OData delivery with exponential backoff.
+		outcome := erp.DeliverToSAP(ctx, sap, snapshot, onProgress)
+
+		// Phase 3 (brief store lock): reload current run, verify still DELIVERING, finalize & audit.
+		phase3Now := now
+		if callerNowZero {
+			phase3Now = time.Now().UTC()
+		}
+		var finalized domain.WorkOrder
+		_, err = st.UpdateRun(runID, func(run *domain.ShiftRun) error {
+			ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
+			wo, err := ob.CompleteDelivery(orderID, actor, role, note, domain.WorkOrderDelivering, outcome, phase3Now)
+			if err != nil {
+				return err
+			}
+			finalized = wo
+			run.WorkOrders = ob.List()
+			run.AuditLog = ob.AuditLog()
+			valid, vErr := erp.VerifyAuditChain(run.AuditLog)
+			run.AuditChainValid = vErr == nil && valid
+			return nil
+		})
+		if err != nil {
+			return domain.WorkOrder{}, err
+		}
+		return finalized, nil
+	}
+
 	var updated domain.WorkOrder
 	_, err := st.UpdateRun(runID, func(run *domain.ShiftRun) error {
 		ob := erp.LoadOutbox(run.WorkOrders, run.AuditLog)
@@ -190,17 +271,15 @@ func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note s
 			wo  domain.WorkOrder
 			err error
 		)
-		switch strings.ToLower(strings.TrimSpace(action)) {
+		switch normalized {
 		case "approve":
-			wo, err = ob.Approve(orderID, actor, note, now)
-		case "dispatch":
-			wo, err = ob.Dispatch(orderID, actor, note, now)
+			wo, err = ob.ApproveWithRole(orderID, actor, role, note, now)
 		case "close":
-			wo, err = ob.Close(orderID, actor, note, now)
+			wo, err = ob.CloseWithRole(orderID, actor, role, note, now)
 		case "reject":
-			wo, err = ob.Reject(orderID, actor, note, now)
+			wo, err = ob.RejectWithRole(orderID, actor, role, note, now)
 		default:
-			return fmt.Errorf("invalid work-order action %q (expected approve, dispatch, close, or reject)", action)
+			return fmt.Errorf("invalid work-order action %q (expected approve, dispatch, replay_dlq, close, or reject)", action)
 		}
 		if err != nil {
 			return err
@@ -213,12 +292,42 @@ func ApplyWorkOrderAction(st *store.Store, runID, orderID, action, actor, note s
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return domain.WorkOrder{}, err
-		}
 		return domain.WorkOrder{}, err
 	}
 	return updated, nil
+}
+
+// assetsForFrames returns the deterministic list of unique assets referenced by frames,
+// enriching known IDs from catalog and synthesizing metadata for custom asset IDs.
+func assetsForFrames(frames []domain.TelemetryFrame, catalog []domain.Asset) []domain.Asset {
+	byID := make(map[string]domain.Asset, len(catalog))
+	for _, a := range catalog {
+		if a.ID != "" {
+			byID[a.ID] = a
+		}
+	}
+	seen := make(map[string]struct{}, len(frames))
+	assets := make([]domain.Asset, 0, len(catalog))
+	for _, f := range frames {
+		if f.AssetID == "" {
+			continue
+		}
+		if _, dup := seen[f.AssetID]; dup {
+			continue
+		}
+		seen[f.AssetID] = struct{}{}
+		if meta, ok := byID[f.AssetID]; ok {
+			assets = append(assets, meta)
+		} else {
+			assets = append(assets, domain.Asset{
+				ID:   f.AssetID,
+				Name: f.AssetID,
+				Kind: f.AssetKind,
+				Zone: f.Zone,
+			})
+		}
+	}
+	return assets
 }
 
 func sanitizeScenarioSlug(raw string) string {

@@ -79,6 +79,9 @@ func FormatText(run domain.ShiftRun) ([]byte, error) {
 	fmt.Fprintf(&buf, "Scenario     : %s (seed=%d)\n", run.Scenario, run.Seed)
 	fmt.Fprintf(&buf, "Evaluated At : %s\n", run.CreatedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(&buf, "Health Score : %d/100\n", run.HealthScore)
+	if run.Verdict != nil {
+		fmt.Fprintf(&buf, "Verdict      : [%s] %s\n", run.Verdict.Level, run.Verdict.Headline)
+	}
 	fmt.Fprintf(&buf, "Assets       : %d tracked\n", len(run.Assets))
 	fmt.Fprintf(&buf, "Alerts       : %d total (CRITICAL=%d HIGH=%d MEDIUM=%d LOW=%d INFO=%d)\n",
 		len(run.Alerts), crit, high, med, low, info)
@@ -148,6 +151,15 @@ func FormatText(run domain.ShiftRun) ([]byte, error) {
 			rec.FeedCuMg, rec.ConcentrateCuMg, rec.TailingCuMg, rec.AccountedCuMg, rec.UnaccountedCuMg)
 		fmt.Fprintf(&buf, "  Closure Error      : %.2f%% (%d bps)\n",
 			domain.BpsToPercent(rec.ClosureErrorBps), rec.ClosureErrorBps)
+		if rec.FeedDryOreKg > 0 || rec.SolidsClosureErrorBps != 0 {
+			fmt.Fprintf(&buf, "  Dry Feed (DMT)     : %.1f DMT | Solids Closure %.2f%% (%d bps)\n",
+				float64(rec.FeedDryOreKg)/1000.0, domain.BpsToPercent(rec.SolidsClosureErrorBps), rec.SolidsClosureErrorBps)
+		}
+		if hasGoldBalance(rec) {
+			fmt.Fprintf(&buf, "  Au Recovery        : %.2f%% | Smelter %.2f%% | Au Closure %.2f%%\n",
+				domain.BpsToPercent(rec.AuRecoveryBps), domain.BpsToPercent(rec.SmelterAuRecoveryBps),
+				domain.BpsToPercent(rec.AuClosureErrorBps))
+		}
 		fmt.Fprintf(&buf, "  Fuel Intensity     : %.2f L/kt-km (baseline %.2f, drift %+.2f%%)\n",
 			domain.BpsToPercent(rec.FuelLPerKtKmBps),
 			domain.BpsToPercent(rec.BaselineFuelLPerKtKmBps),
@@ -177,6 +189,9 @@ func FormatMarkdown(run domain.ShiftRun) ([]byte, error) {
 	}
 
 	fmt.Fprintf(&buf, "# Bijih Shift Operations Report: `%s`\n\n", escapeMarkdownCell(run.RunID))
+	if run.Verdict != nil {
+		fmt.Fprintf(&buf, "> **%s** — %s\n\n", run.Verdict.Level, escapeMarkdownCell(run.Verdict.Headline))
+	}
 	buf.WriteString("## Shift KPIs\n\n")
 	buf.WriteString("| Metric | Value |\n")
 	buf.WriteString("| --- | --- |\n")
@@ -275,6 +290,15 @@ func FormatMarkdown(run domain.ShiftRun) ([]byte, error) {
 		fmt.Fprintf(&buf, "| Concentrator Cu Recovery | %.2f%% (target %.2f%%) |\n", domain.BpsToPercent(rec.CuRecoveryBps), domain.BpsToPercent(rec.TargetRecoveryBps))
 		fmt.Fprintf(&buf, "| Smelter Recovery | %.2f%% |\n", domain.BpsToPercent(rec.SmelterRecoveryBps))
 		fmt.Fprintf(&buf, "| Closure Error | %.2f%% (%d bps) |\n", domain.BpsToPercent(rec.ClosureErrorBps), rec.ClosureErrorBps)
+		if rec.FeedDryOreKg > 0 || rec.SolidsClosureErrorBps != 0 {
+			fmt.Fprintf(&buf, "| Dry Feed Ore | %.1f DMT |\n", float64(rec.FeedDryOreKg)/1000.0)
+			fmt.Fprintf(&buf, "| Solids Closure Error | %.2f%% (%d bps) |\n", domain.BpsToPercent(rec.SolidsClosureErrorBps), rec.SolidsClosureErrorBps)
+		}
+		if hasGoldBalance(rec) {
+			fmt.Fprintf(&buf, "| Concentrator Au Recovery | %.2f%% |\n", domain.BpsToPercent(rec.AuRecoveryBps))
+			fmt.Fprintf(&buf, "| Smelter Au Recovery | %.2f%% |\n", domain.BpsToPercent(rec.SmelterAuRecoveryBps))
+			fmt.Fprintf(&buf, "| Au Closure Error | %.2f%% (%d bps) |\n", domain.BpsToPercent(rec.AuClosureErrorBps), rec.AuClosureErrorBps)
+		}
 		fmt.Fprintf(&buf, "| Fuel Intensity | %.2f L/kt-km (baseline %.2f, drift %+.2f%%) |\n",
 			domain.BpsToPercent(rec.FuelLPerKtKmBps),
 			domain.BpsToPercent(rec.BaselineFuelLPerKtKmBps),

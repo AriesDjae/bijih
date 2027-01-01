@@ -41,12 +41,13 @@ type RunSummary struct {
 	AuditChainValid bool      `json:"audit_chain_valid"`
 }
 
-// Store provides crash-safe, thread-safe, file-backed persistence for ShiftRun snapshots.
+// Store provides crash-safe, thread-safe, cross-process locked file-backed persistence for ShiftRun snapshots.
 type Store struct {
 	mu        sync.RWMutex
 	dir       string
 	runsDir   string
 	indexPath string
+	lockPath  string
 	index     map[string]RunSummary
 }
 
@@ -113,8 +114,15 @@ func Open(dir string) (*Store, error) {
 		dir:       cleanDir,
 		runsDir:   runsDir,
 		indexPath: filepath.Join(cleanDir, indexFileName),
+		lockPath:  filepath.Join(cleanDir, lockFileName),
 		index:     make(map[string]RunSummary),
 	}
+
+	release, err := acquireLock(st.lockPath, defaultLockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	if err := st.loadAndReconcileIndex(); err != nil {
 		return nil, err
@@ -133,7 +141,54 @@ func (s *Store) SaveRun(run domain.ShiftRun) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	release, err := acquireLock(s.lockPath, defaultLockTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if err := s.reloadIndexFromDiskLocked(); err != nil {
+		return err
+	}
 	return s.saveRunLocked(run)
+}
+
+// DeleteRun removes a persisted ShiftRun snapshot and updates the store index.
+func (s *Store) DeleteRun(runID string) error {
+	safeID, err := SanitizeRunID(runID)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	release, err := acquireLock(s.lockPath, defaultLockTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if err := s.reloadIndexFromDiskLocked(); err != nil {
+		return err
+	}
+
+	path, err := s.runFilePath(safeID)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: %s", ErrNotFound, safeID)
+		}
+		return fmt.Errorf("delete run %s: %w", safeID, err)
+	}
+
+	delete(s.index, safeID)
+	if err := s.persistIndexLocked(); err != nil {
+		return fmt.Errorf("persist index: %w", err)
+	}
+	return nil
 }
 
 // GetRun loads a persisted ShiftRun snapshot by its validated run ID.
@@ -152,8 +207,18 @@ func (s *Store) GetRun(runID string) (domain.ShiftRun, error) {
 // LatestRun returns the newest persisted ShiftRun ordered by CreatedAt descending,
 // then RunID descending.
 func (s *Store) LatestRun() (domain.ShiftRun, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	release, err := acquireLock(s.lockPath, defaultLockTimeout)
+	if err != nil {
+		return domain.ShiftRun{}, err
+	}
+	defer release()
+
+	if err := s.reloadIndexFromDiskLocked(); err != nil {
+		return domain.ShiftRun{}, err
+	}
 
 	summaries := s.sortedSummariesLocked()
 	if len(summaries) == 0 {
@@ -164,14 +229,23 @@ func (s *Store) LatestRun() (domain.ShiftRun, error) {
 
 // ListRuns returns summaries of all stored runs sorted newest-first by CreatedAt, then RunID.
 func (s *Store) ListRuns() ([]RunSummary, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
+	release, err := acquireLock(s.lockPath, defaultLockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	if err := s.reloadIndexFromDiskLocked(); err != nil {
+		return nil, err
+	}
 	return s.sortedSummariesLocked(), nil
 }
 
-// UpdateRun performs an atomic read-modify-save cycle on a persisted ShiftRun under an
-// exclusive lock.
+// UpdateRun performs an atomic read-modify-save cycle on a persisted ShiftRun under
+// in-process and cross-process exclusive locks.
 func (s *Store) UpdateRun(runID string, fn func(*domain.ShiftRun) error) (domain.ShiftRun, error) {
 	safeID, err := SanitizeRunID(runID)
 	if err != nil {
@@ -183,6 +257,16 @@ func (s *Store) UpdateRun(runID string, fn func(*domain.ShiftRun) error) (domain
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	release, err := acquireLock(s.lockPath, defaultLockTimeout)
+	if err != nil {
+		return domain.ShiftRun{}, err
+	}
+	defer release()
+
+	if err := s.reloadIndexFromDiskLocked(); err != nil {
+		return domain.ShiftRun{}, err
+	}
 
 	run, err := s.readRunLocked(safeID)
 	if err != nil {
@@ -245,6 +329,35 @@ func (s *Store) saveRunLocked(run domain.ShiftRun) error {
 	if err := s.persistIndexLocked(); err != nil {
 		return fmt.Errorf("persist index: %w", err)
 	}
+	return nil
+}
+
+func (s *Store) reloadIndexFromDiskLocked() error {
+	raw, err := os.ReadFile(s.indexPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			s.index = make(map[string]RunSummary)
+			return s.loadAndReconcileIndex()
+		}
+		return fmt.Errorf("read index: %w", err)
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		s.index = make(map[string]RunSummary)
+		return s.loadAndReconcileIndex()
+	}
+	var loaded []RunSummary
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		s.index = make(map[string]RunSummary)
+		return s.loadAndReconcileIndex()
+	}
+	fresh := make(map[string]RunSummary, len(loaded))
+	for _, item := range loaded {
+		if safeID, idErr := SanitizeRunID(item.RunID); idErr == nil {
+			item.RunID = safeID
+			fresh[safeID] = item
+		}
+	}
+	s.index = fresh
 	return nil
 }
 

@@ -552,3 +552,214 @@ func TestDiffRunsIndividualThresholdsAndBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestDiffRunsMissingCandidateReconciliationAndAuSolids(t *testing.T) {
+	base := sampleShiftRun()
+
+	// Missing candidate reconciliation when baseline has reconciliation must regress.
+	missingRecon := sampleShiftRun()
+	missingRecon.Reconciliation = nil
+	d := DiffRuns(base, missingRecon)
+	if !d.Regressed {
+		t.Fatal("expected regression when candidate is missing reconciliation")
+	}
+	foundMissing := false
+	for _, r := range d.RegressionReasons {
+		if strings.Contains(r, "missing metallurgical reconciliation data") {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Errorf("expected missing reconciliation reason, got %v", d.RegressionReasons)
+	}
+
+	// Worsened Au recovery and solids closure error must trigger regression reasons.
+	baseAu := sampleShiftRun()
+	baseAu.Reconciliation.AuRecoveryBps = 8200
+	baseAu.Reconciliation.SolidsClosureErrorBps = 40
+	candAu := sampleShiftRun()
+	candAu.Reconciliation.AuRecoveryBps = 7950        // -250 bps
+	candAu.Reconciliation.SolidsClosureErrorBps = 180 // +140 bps
+	dAu := DiffRuns(baseAu, candAu)
+	if !dAu.Regressed {
+		t.Fatal("expected regression on Au recovery drop and solids closure spike")
+	}
+	reasons := strings.Join(dAu.RegressionReasons, " | ")
+	if !strings.Contains(reasons, "gold recovery") || !strings.Contains(reasons, "solids") {
+		t.Errorf("expected gold recovery and solids closure reasons, got %v", dAu.RegressionReasons)
+	}
+}
+
+func TestFormatHandoverPlainLanguageBrief(t *testing.T) {
+	run := sampleShiftRun()
+	run.Reconciliation.FeedDryOreKg = 40_000_000
+	run.Reconciliation.ConcentrateDryKg = 800_000
+	run.Reconciliation.TailingDryKg = 39_100_000
+	run.Reconciliation.SolidsClosureErrorBps = 25
+	run.Reconciliation.FeedAuUg = 12_500_000_000        // 12.50 kg
+	run.Reconciliation.ConcentrateAuUg = 10_000_000_000 // 10.00 kg
+	run.Reconciliation.TailingAuUg = 2_400_000_000      // 2.40 kg
+	run.Reconciliation.UnaccountedAuUg = -100_000_000   // -0.10 kg
+	run.Reconciliation.AuRecoveryBps = 8000
+	run.Reconciliation.AuClosureErrorBps = 80
+	run.Reconciliation.Balanced = false
+	run.Assets[0].PeakCoolantTempC = domain.Float64Ptr(108.5)
+	run.Assets[0].LatestCoolantTempC = domain.Float64Ptr(94.5)
+	run.Assets[1].PeakVibrationMmS = domain.Float64Ptr(11.2)
+	run.Assets[1].LatestVibrationMmS = domain.Float64Ptr(8.4)
+	run.WorkOrders = append(run.WorkOrders, domain.WorkOrder{
+		ID:               "WO-002",
+		NotificationType: "M1",
+		Priority:         2,
+		Status:           domain.WorkOrderDLQ,
+		AssetID:          "SAG-MILL-01",
+		Summary:          "SAP outage delivery failed",
+	})
+
+	out, err := FormatHandover(run)
+	if err != nil {
+		t.Fatalf("FormatHandover failed: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"Shift Handover Brief",
+		"CRITICAL",
+		"Estimated",
+		"reference prices",
+		"1.",
+		"Open Pit",
+		"Concentrator",
+		"108.5", // peak coolant, NOT misleading 94.5 latest tick
+		"11.2",  // peak vibration
+		"tonnes",
+		"kg",
+		"DMT",
+		"241280000000", // compact exact integer mg audit note
+		"12500000000",  // compact exact integer ug audit note
+		"DRAFT",
+		"FAILED_DLQ",
+		"VALID",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("FormatHandover missing %q\nOutput:\n%s", want, s)
+		}
+	}
+}
+
+func TestFormatTextAndMarkdownRenderVerdictGoldAndDMT(t *testing.T) {
+	run := sampleShiftRun()
+	v := domain.BuildShiftVerdict(run)
+	run.Verdict = &v
+	run.Reconciliation.FeedDryOreKg = 40_000_000
+	run.Reconciliation.SolidsClosureErrorBps = 35
+	run.Reconciliation.FeedAuUg = 12_500_000_000
+	run.Reconciliation.ConcentrateAuUg = 10_200_000_000
+	run.Reconciliation.TailingAuUg = 2_250_000_000
+	run.Reconciliation.UnaccountedAuUg = -50_000_000
+	run.Reconciliation.AuRecoveryBps = 8160
+	run.Reconciliation.SmelterAuRecoveryBps = 9650
+	run.Reconciliation.AuClosureErrorBps = 40
+
+	txt, err := FormatText(run)
+	if err != nil {
+		t.Fatalf("FormatText failed: %v", err)
+	}
+	txtStr := string(txt)
+	for _, want := range []string{v.Headline, "DMT", "Au Recovery", "81.60%"} {
+		if !strings.Contains(txtStr, want) {
+			t.Errorf("FormatText missing %q\n%s", want, txtStr)
+		}
+	}
+
+	md, err := FormatMarkdown(run)
+	if err != nil {
+		t.Fatalf("FormatMarkdown failed: %v", err)
+	}
+	mdStr := string(md)
+	for _, want := range []string{v.Headline, "DMT", "Au Recovery", "81.60%"} {
+		if !strings.Contains(mdStr, want) {
+			t.Errorf("FormatMarkdown missing %q\n%s", want, mdStr)
+		}
+	}
+}
+
+func TestFormatHandoverIncludesCustomZoneAssets(t *testing.T) {
+	ts := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
+	run := domain.ShiftRun{
+		RunID:       "custom-zone-run",
+		ShiftID:     "SHIFT-CUSTOM-01",
+		Scenario:    "upload_csv",
+		CreatedAt:   ts,
+		HealthScore: 55,
+		Assets: []domain.AssetHealthSummary{
+			{
+				Asset: domain.Asset{
+					ID:   "HT-999-X",
+					Name: "HT-999-X",
+					Kind: domain.AssetHaulTruck,
+					Zone: domain.SiteZone("north_bench"),
+				},
+				FramesSeen:        2,
+				LastSeen:          ts,
+				Status:            "CRITICAL",
+				HealthScore:       60,
+				AlertCount:        1,
+				CriticalAlerts:    1,
+				PeakCoolantTempC:  domain.Float64Ptr(112.0),
+				WorstAlertSummary: "Engine coolant 112.0 C",
+			},
+			{
+				Asset: domain.Asset{
+					ID:   "PUMP-AUX-01",
+					Name: "Tailings Booster Pump 01",
+					Kind: domain.AssetKind("pump"),
+					Zone: "",
+				},
+				FramesSeen:        2,
+				LastSeen:          ts,
+				Status:            "WARNING",
+				HealthScore:       85,
+				AlertCount:        1,
+				PeakVibrationMmS:  domain.Float64Ptr(8.5),
+				WorstAlertSummary: "Bearing vibration 8.5 mm/s",
+			},
+		},
+		Alerts: []domain.Alert{
+			{
+				ID:       "ALT-1",
+				RuleID:   "BIJIH006",
+				Severity: domain.SeverityCritical,
+				AssetID:  "HT-999-X",
+				Zone:     domain.SiteZone("north_bench"),
+				Message:  "Coolant runaway",
+			},
+			{
+				ID:       "ALT-2",
+				RuleID:   "BIJIH005",
+				Severity: domain.SeverityHigh,
+				AssetID:  "PUMP-AUX-01",
+				Zone:     "",
+				Message:  "High vibration",
+			},
+		},
+		AuditChainValid: true,
+	}
+
+	out, err := FormatHandover(run)
+	if err != nil {
+		t.Fatalf("FormatHandover failed: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"## Equipment Needing Attention",
+		"Other / Unassigned Units",
+		"HT-999-X",
+		"112.0",
+		"PUMP-AUX-01",
+		"8.5",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("FormatHandover missing %q\nOutput:\n%s", want, s)
+		}
+	}
+}

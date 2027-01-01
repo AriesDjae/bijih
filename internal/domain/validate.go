@@ -74,6 +74,26 @@ func ValidateMassBalanceInput(in MassBalanceInput) error {
 	if in.BaselineFuelLPerKtKmBps < 0 {
 		return fmt.Errorf("baseline_fuel_l_per_kt_km_bps cannot be negative: %d", in.BaselineFuelLPerKtKmBps)
 	}
+	for name, bps := range map[string]int64{
+		"feed_moisture_bps": in.FeedMoistureBps,
+		"conc_moisture_bps": in.ConcMoistureBps,
+	} {
+		if bps < 0 || bps > 5000 {
+			return fmt.Errorf("%s out of range [0, 5000]: %d", name, bps)
+		}
+	}
+	for name, ppb := range map[string]int64{
+		"feed_au_grade_ppb":        in.FeedAuGradePPB,
+		"concentrate_au_grade_ppb": in.ConcentrateAuGradePPB,
+		"tailing_au_grade_ppb":     in.TailingAuGradePPB,
+	} {
+		if ppb < 0 || ppb > 1_000_000_000 {
+			return fmt.Errorf("%s out of range [0, 1000000000]: %d", name, ppb)
+		}
+	}
+	if in.SmelterDoreAuGrams < 0 {
+		return fmt.Errorf("smelter_dore_au_grams cannot be negative: %d", in.SmelterDoreAuGrams)
+	}
 	return nil
 }
 

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"github.com/AriesDjae/bijih/internal/bench"
 	"github.com/AriesDjae/bijih/internal/domain"
 	"github.com/AriesDjae/bijih/internal/erp"
+	"github.com/AriesDjae/bijih/internal/gateway"
 	"github.com/AriesDjae/bijih/internal/reconcile"
 	"github.com/AriesDjae/bijih/internal/report"
 	"github.com/AriesDjae/bijih/internal/rules"
@@ -57,6 +60,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdBench(args[1:], stdout, stderr)
 	case "serve":
 		return cmdServe(ctx, args[1:], stdout, stderr)
+	case "healthcheck":
+		return cmdHealthcheck(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "bijih v%s\n", Version)
 		return 0
@@ -80,12 +85,13 @@ Commands:
   demo        Run full offline open-pit + concentrator + smelter demo (WAL crash recovery, rules, SAP PM approval, diff)
   ingest      Ingest NDJSON telemetry or synthetic shift through CRC32C WAL, rules, reconciliation, and work-order outbox
   reconcile   Run exact integer copper mass-balance reconciliation on JSON input or simulated shift
-  workorder   Manage SAP PM-style work orders (list | approve | dispatch | close | reject | export)
-  report      Export a persisted shift run in text, json, markdown, csv, or sarif (2.1.0)
+  workorder   Manage SAP PM-style work orders (list | approve | dispatch | replay-dlq | close | reject | export)
+  report      Export a persisted shift run in text, json, markdown, handover, csv, or sarif (2.1.0)
   diff        Compare baseline vs candidate shift runs for CI regression gates (exits 1 on regression)
-  rules       Display the deterministic BIJIH001-BIJIH016 rule catalog
+  rules       Display the deterministic BIJIH001-BIJIH018 rule catalog
   bench       Run reproducible offline performance, recovery, and accuracy benchmarks
   serve       Launch the embedded strict-CSP OT/IT Operations Console and Prometheus /metrics endpoint
+  healthcheck Probe /healthz endpoint (for distroless container healthchecks)
   version     Print Bijih version
 `)
 }
@@ -120,15 +126,16 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 	baseTime := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
 	nominalDS := sim.GenerateShift(*seed, sim.ScenarioNominal, 30)
 	nominalRun, err := EvaluateAndSpool(PipelineInput{
-		RunID:       fmt.Sprintf("demo-nominal-s%d", *seed),
-		ShiftID:     nominalDS.ShiftID,
-		Scenario:    string(nominalDS.Scenario),
-		Seed:        *seed,
-		Assets:      nominalDS.Assets,
-		Frames:      nominalDS.Frames,
-		MassBalance: &nominalDS.MassBalance,
-		WALDir:      filepath.Join(dir, "wal"),
-		Now:         baseTime,
+		RunID:           fmt.Sprintf("demo-nominal-s%d", *seed),
+		ShiftID:         nominalDS.ShiftID,
+		Scenario:        string(nominalDS.Scenario),
+		Seed:            *seed,
+		Assets:          nominalDS.Assets,
+		Frames:          nominalDS.Frames,
+		MassBalance:     &nominalDS.MassBalance,
+		WALDir:          filepath.Join(dir, "wal"),
+		ExpectAllAssets: true,
+		Now:             baseTime,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "nominal pipeline error: %v\n", err)
@@ -150,6 +157,7 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 		MassBalance:     &faultDS.MassBalance,
 		WALDir:          filepath.Join(dir, "wal"),
 		SimulateTornWAL: true,
+		ExpectAllAssets: true,
 		Now:             baseTime.Add(12 * time.Hour),
 	})
 	if err != nil {
@@ -161,10 +169,33 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	smelterDS := sim.GenerateShift(*seed, sim.ScenarioSmelterUpset, 30)
+	smelterRun, err := EvaluateAndSpool(PipelineInput{
+		RunID:           fmt.Sprintf("demo-smelter-upset-s%d", *seed),
+		ShiftID:         smelterDS.ShiftID,
+		Scenario:        string(smelterDS.Scenario),
+		Seed:            *seed,
+		Assets:          smelterDS.Assets,
+		Frames:          smelterDS.Frames,
+		MassBalance:     &smelterDS.MassBalance,
+		WALDir:          filepath.Join(dir, "wal"),
+		ExpectAllAssets: true,
+		Now:             baseTime.Add(24 * time.Hour),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "smelter upset pipeline error: %v\n", err)
+		return 1
+	}
+	if err := st.SaveRun(smelterRun); err != nil {
+		fmt.Fprintf(stderr, "save smelter upset run error: %v\n", err)
+		return 1
+	}
+
 	// Demonstrate audited human-in-the-loop SAP PM approval on top-priority work order.
+	// Any subsequent dispatch must use a different actor (e.g. maintenance-planner) to satisfy P1 SoD.
 	if len(faultRun.WorkOrders) > 0 {
 		topWO := faultRun.WorkOrders[0]
-		if _, err := ApplyWorkOrderAction(st, faultRun.RunID, topWO.ID, "approve", "k3-duty-supervisor", "Verified via pit dispatch & camera feed; release SAP PM notification", baseTime.Add(12*time.Hour+2*time.Minute)); err != nil {
+		if _, err := ApplyWorkOrderActionWithSAP(context.Background(), st, nil, faultRun.RunID, topWO.ID, "approve", "k3-duty-supervisor", "K3 Supervisor", "Verified via pit dispatch & camera feed; release SAP PM notification", baseTime.Add(12*time.Hour+2*time.Minute), nil); err != nil {
 			fmt.Fprintf(stderr, "approve demo work order error: %v\n", err)
 			return 1
 		}
@@ -225,12 +256,12 @@ func cmdIngest(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	inPath := fs.String("in", "", "path to NDJSON telemetry file (if omitted, generates synthetic shift)")
 	mbPath := fs.String("mass-balance", "", "optional path to JSON MassBalanceInput file")
-	scenario := fs.String("scenario", string(sim.ScenarioFaultShift), "synthetic scenario when --in is omitted: nominal|fault_shift|outage_storm")
+	scenario := fs.String("scenario", string(sim.ScenarioFaultShift), "synthetic scenario when --in is omitted: nominal|fault_shift|outage_storm|smelter_upset")
 	seed := fs.Int64("seed", 42, "deterministic simulation seed")
 	ticks := fs.Int("ticks", 30, "simulation ticks per asset")
 	runID := fs.String("run-id", "", "optional explicit run_id")
 	dataDir := fs.String("data-dir", ".bijih", "directory for persisted runs and WAL")
-	format := fs.String("format", "text", "output format: text|json|markdown|csv|sarif")
+	format := fs.String("format", "text", "output format: text|json|markdown|handover|csv|sarif")
 	outPath := fs.String("out", "", "optional output file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -253,9 +284,25 @@ func cmdIngest(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "parse NDJSON telemetry: %v\n", err)
 			return 1
 		}
+		defaultCatalog := sim.DefaultAssets()
+		catalogByID := make(map[string]domain.Asset, len(defaultCatalog))
+		for _, a := range defaultCatalog {
+			catalogByID[a.ID] = a
+		}
+		for i := range frames {
+			if meta, ok := catalogByID[frames[i].AssetID]; ok {
+				if frames[i].AssetKind == "" {
+					frames[i].AssetKind = meta.Kind
+				}
+				if frames[i].Zone == "" {
+					frames[i].Zone = meta.Zone
+				}
+			}
+		}
 		pipeIn.Scenario = "ndjson_ingest"
-		pipeIn.Assets = sim.DefaultAssets()
+		pipeIn.Assets = assetsForFrames(frames, defaultCatalog)
 		pipeIn.Frames = frames
+		pipeIn.ExpectAllAssets = false
 	} else {
 		sc, err := parseScenario(*scenario)
 		if err != nil {
@@ -267,6 +314,7 @@ func cmdIngest(args []string, stdout, stderr io.Writer) int {
 		pipeIn.Scenario = string(ds.Scenario)
 		pipeIn.Assets = ds.Assets
 		pipeIn.Frames = ds.Frames
+		pipeIn.ExpectAllAssets = true
 		mb := ds.MassBalance
 		pipeIn.MassBalance = &mb
 	}
@@ -308,7 +356,7 @@ func cmdReconcile(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("reconcile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	inPath := fs.String("in", "", "optional JSON file containing MassBalanceInput")
-	scenario := fs.String("scenario", string(sim.ScenarioFaultShift), "synthetic scenario when --in is omitted: nominal|fault_shift|outage_storm")
+	scenario := fs.String("scenario", string(sim.ScenarioFaultShift), "synthetic scenario when --in is omitted: nominal|fault_shift|outage_storm|smelter_upset")
 	seed := fs.Int64("seed", 42, "simulation seed")
 	format := fs.String("format", "text", "output format: text|json")
 	if err := fs.Parse(args); err != nil {
@@ -380,7 +428,7 @@ func cmdReconcile(args []string, stdout, stderr io.Writer) int {
 
 func cmdWorkOrder(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: bijih workorder <list|approve|dispatch|close|reject|export> [flags]")
+		fmt.Fprintln(stderr, "usage: bijih workorder <list|approve|dispatch|replay-dlq|close|reject|export> [flags]")
 		return 2
 	}
 	action := strings.ToLower(args[0])
@@ -390,6 +438,7 @@ func cmdWorkOrder(args []string, stdout, stderr io.Writer) int {
 	runID := fs.String("run", "", "run_id (defaults to latest run)")
 	orderID := fs.String("id", "", "work order ID")
 	actor := fs.String("actor", "maintenance-planner", "actor recorded in SHA-256 audit log")
+	role := fs.String("role", "", "actor role recorded in SHA-256 audit log")
 	note := fs.String("note", "", "decision note")
 	format := fs.String("format", "odata", "export format: odata|csv|json")
 	outPath := fs.String("out", "", "optional output file path")
@@ -418,12 +467,12 @@ func cmdWorkOrder(args []string, stdout, stderr io.Writer) int {
 				wo.ID, wo.Priority, wo.Status, wo.NotificationType, wo.AssetID, wo.FunctionalLocation, wo.Summary)
 		}
 		return 0
-	case "approve", "dispatch", "close", "reject":
+	case "approve", "dispatch", "replay-dlq", "replay_dlq", "close", "reject":
 		if strings.TrimSpace(*orderID) == "" {
 			fmt.Fprintln(stderr, "--id is required for work order transition")
 			return 2
 		}
-		wo, err := ApplyWorkOrderAction(st, run.RunID, *orderID, action, *actor, *note, time.Now().UTC())
+		wo, err := ApplyWorkOrderActionWithSAP(context.Background(), st, nil, run.RunID, *orderID, action, *actor, *role, *note, time.Now().UTC(), nil)
 		if err != nil {
 			fmt.Fprintf(stderr, "transition failed: %v\n", err)
 			return 1
@@ -464,7 +513,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", ".bijih", "store directory")
 	runID := fs.String("run", "", "run_id (defaults to latest)")
-	format := fs.String("format", "text", "format: text|json|markdown|csv|sarif")
+	format := fs.String("format", "text", "format: text|json|markdown|handover|csv|sarif")
 	outPath := fs.String("out", "", "optional output file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -607,9 +656,10 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	st, err := store.Open(*dataDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "open store: %v\n", err)
+		logger.Error("open store failed", "data_dir", *dataDir, "err", err)
 		return 1
 	}
 
@@ -617,7 +667,7 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		existing, err := st.ListRuns()
 		if err == nil && len(existing) == 0 {
 			now := time.Now().UTC()
-			for i, sc := range []sim.Scenario{sim.ScenarioNominal, sim.ScenarioFaultShift} {
+			for i, sc := range []sim.Scenario{sim.ScenarioNominal, sim.ScenarioFaultShift, sim.ScenarioSmelterUpset} {
 				ds := sim.GenerateShift(42, sc, 30)
 				run, err := EvaluateAndSpool(PipelineInput{
 					RunID:           fmt.Sprintf("seed-%s", strings.ReplaceAll(string(sc), "_", "-")),
@@ -629,22 +679,142 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 					MassBalance:     &ds.MassBalance,
 					WALDir:          filepath.Join(*dataDir, "wal"),
 					SimulateTornWAL: sc == sim.ScenarioFaultShift,
+					ExpectAllAssets: true,
 					Now:             now.Add(time.Duration(i) * time.Minute),
 				})
 				if err == nil {
-					_ = st.SaveRun(run)
+					if saveErr := st.SaveRun(run); saveErr != nil {
+						logger.Warn("seed run save failed", "run_id", run.RunID, "err", saveErr)
+					}
+				} else {
+					logger.Warn("seed run evaluation failed", "scenario", sc, "err", err)
 				}
 			}
 		}
 	}
 
-	srv := ui.NewServer(st, rules.Catalog(), func(runID, orderID, action, actor, note string) (domain.WorkOrder, error) {
-		return ApplyWorkOrderAction(st, runID, orderID, action, actor, note, time.Now().UTC())
+	sap := erp.NewMockSAPServer()
+	gw, err := gateway.New(*dataDir, st, sap, logger)
+	if err != nil {
+		logger.Error("open live gateway failed", "data_dir", *dataDir, "err", err)
+		return 1
+	}
+	defer func() { _ = gw.Close() }()
+
+	defaultAssets := sim.DefaultAssets()
+	assetByID := make(map[string]domain.Asset, len(defaultAssets))
+	for _, a := range defaultAssets {
+		assetByID[a.ID] = a
+	}
+
+	onWOV2 := func(reqCtx context.Context, runID, orderID, action, actor, role, note string, onProgress func(erp.DeliveryProgress)) (domain.WorkOrder, error) {
+		wo, err := ApplyWorkOrderActionWithSAP(reqCtx, st, sap, runID, orderID, action, actor, role, note, time.Now().UTC(), onProgress)
+		if err != nil {
+			logger.Warn("workorder action failed", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "role", role, "err", err)
+			return domain.WorkOrder{}, err
+		}
+		logger.Info("workorder action applied", "run_id", runID, "order_id", orderID, "action", action, "actor", actor, "role", role, "status", wo.Status, "erp_id", wo.ExternalERPOrderID)
+		return wo, nil
+	}
+
+	srv := ui.NewServerWithDeps(ui.ServerDeps{
+		Store:   st,
+		Catalog: rules.Catalog(),
+		Gateway: gw,
+		SAP:     sap,
+		Logger:  logger,
+		OnWorkOrder: func(runID, orderID, action, actor, note string) (domain.WorkOrder, error) {
+			return onWOV2(context.Background(), runID, orderID, action, actor, "", note, nil)
+		},
+		OnWorkOrderV2: onWOV2,
+		OnSimulate: func(scenario, runID string, seed int64, tornWAL bool) (domain.ShiftRun, error) {
+			if strings.TrimSpace(scenario) == "" {
+				scenario = string(sim.ScenarioFaultShift)
+			}
+			sc, err := parseScenario(scenario)
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			ds := sim.GenerateShift(seed, sc, 30)
+			run, err := EvaluateAndSpool(PipelineInput{
+				RunID:           runID,
+				ShiftID:         ds.ShiftID,
+				Scenario:        string(sc),
+				Seed:            seed,
+				Assets:          ds.Assets,
+				Frames:          ds.Frames,
+				MassBalance:     &ds.MassBalance,
+				WALDir:          filepath.Join(*dataDir, "wal"),
+				SimulateTornWAL: tornWAL,
+				ExpectAllAssets: true,
+				Now:             time.Now().UTC(),
+			})
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if err := st.SaveRun(run); err != nil {
+				return domain.ShiftRun{}, err
+			}
+			return run, nil
+		},
+		OnUpload: func(format string, body []byte, filename string) (domain.ShiftRun, error) {
+			var (
+				frames []domain.TelemetryFrame
+				err    error
+			)
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "csv":
+				frames, err = spool.ParseCSV(bytes.NewReader(body))
+			case "ndjson":
+				frames, err = spool.ReadNDJSON(bytes.NewReader(body))
+			default:
+				return domain.ShiftRun{}, fmt.Errorf("unsupported upload format %q (expected csv|ndjson)", format)
+			}
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if len(frames) == 0 {
+				return domain.ShiftRun{}, errors.New("uploaded file contains no telemetry frames")
+			}
+			for i := range frames {
+				if meta, ok := assetByID[frames[i].AssetID]; ok {
+					if frames[i].AssetKind == "" {
+						frames[i].AssetKind = meta.Kind
+					}
+					if frames[i].Zone == "" {
+						frames[i].Zone = meta.Zone
+					}
+				}
+			}
+			shiftID := frames[0].ShiftID
+			if shiftID == "" {
+				shiftID = "UPLOAD-SHIFT"
+			}
+			scenario := "upload_" + strings.ToLower(strings.TrimSpace(format))
+			run, err := EvaluateAndSpool(PipelineInput{
+				ShiftID:         shiftID,
+				Scenario:        scenario,
+				Assets:          assetsForFrames(frames, defaultAssets),
+				Frames:          frames,
+				WALDir:          filepath.Join(*dataDir, "wal"),
+				ExpectAllAssets: false,
+				Now:             time.Now().UTC(),
+			})
+			if err != nil {
+				return domain.ShiftRun{}, err
+			}
+			if err := st.SaveRun(run); err != nil {
+				return domain.ShiftRun{}, err
+			}
+			logger.Info("telemetry upload evaluated", "run_id", run.RunID, "format", format, "filename", filename, "frames", len(frames))
+			return run, nil
+		},
 	})
+	defer srv.Wait()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
-		fmt.Fprintf(stderr, "listen %s failed: %v\n", *addr, err)
+		logger.Error("listen failed", "addr", *addr, "err", err)
 		return 1
 	}
 	httpSrv := &http.Server{
@@ -658,18 +828,64 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	serveExited := make(chan struct{})
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-sigCtx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
+		defer close(shutdownDone)
+		select {
+		case <-sigCtx.Done():
+			logger.Info("shutting down server")
+			// Close gateway first so /api/live/stream SSE subscribers unblock immediately.
+			_ = gw.Close()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+				logger.Warn("http server shutdown error", "err", err)
+			}
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				logger.Warn("ui server shutdown drain error", "err", err)
+			}
+		case <-serveExited:
+		}
 	}()
 
+	logger.Info("Bijih Operations Console listening", "addr", ln.Addr().String(), "data_dir", *dataDir)
 	fmt.Fprintf(stdout, "Bijih Operations Console listening on http://%s (data-dir=%s)\n", ln.Addr().String(), *dataDir)
-	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintf(stderr, "server error: %v\n", err)
+	serveErr := httpSrv.Serve(ln)
+	close(serveExited)
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		<-shutdownDone
+		_ = gw.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(shutdownCtx)
+		cancel()
+		logger.Error("server error", "err", serveErr)
 		return 1
 	}
+	<-shutdownDone
+	return 0
+}
+
+func cmdHealthcheck(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	target := fs.String("url", "http://127.0.0.1:8080/healthz", "health endpoint URL")
+	timeout := fs.Duration("timeout", 3*time.Second, "HTTP probe timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	client := &http.Client{Timeout: *timeout}
+	resp, err := client.Get(*target)
+	if err != nil {
+		fmt.Fprintf(stderr, "healthcheck failed: %v\n", err)
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(stderr, "healthcheck returned HTTP %d\n", resp.StatusCode)
+		return 1
+	}
+	fmt.Fprintln(stdout, "ok")
 	return 0
 }
 
@@ -681,8 +897,10 @@ func parseScenario(s string) (sim.Scenario, error) {
 		return sim.ScenarioFaultShift, nil
 	case string(sim.ScenarioOutageStorm):
 		return sim.ScenarioOutageStorm, nil
+	case string(sim.ScenarioSmelterUpset):
+		return sim.ScenarioSmelterUpset, nil
 	default:
-		return "", fmt.Errorf("unknown scenario %q (expected nominal|fault_shift|outage_storm)", s)
+		return "", fmt.Errorf("unknown scenario %q (expected nominal|fault_shift|outage_storm|smelter_upset)", s)
 	}
 }
 
@@ -720,12 +938,14 @@ func writeFormattedRun(run domain.ShiftRun, format, outPath string, stdout, stde
 		out, err = report.FormatJSON(run)
 	case "markdown", "md":
 		out, err = report.FormatMarkdown(run)
+	case "handover":
+		out, err = report.FormatHandover(run)
 	case "csv":
 		out, err = report.FormatCSV(run)
 	case "sarif":
 		out, err = report.FormatSARIF(run, rules.Catalog())
 	default:
-		fmt.Fprintf(stderr, "unsupported format %q (expected text|json|markdown|csv|sarif)\n", format)
+		fmt.Fprintf(stderr, "unsupported format %q (expected text|json|markdown|handover|csv|sarif)\n", format)
 		return 2
 	}
 	if err != nil {

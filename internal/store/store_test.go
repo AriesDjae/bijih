@@ -330,3 +330,192 @@ func TestStoreConcurrentReadWrite(t *testing.T) {
 		t.Fatalf("shared-run FramesAccepted = %d, want %d (lost update detected)", shared.Ingest.FramesAccepted, wantFrames)
 	}
 }
+
+func TestStoreDeleteRun(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	now := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	if err := st.SaveRun(sampleRun("keep-run", now, 90, 0)); err != nil {
+		t.Fatalf("SaveRun keep: %v", err)
+	}
+	if err := st.SaveRun(sampleRun("drop-run", now.Add(time.Minute), 70, 1)); err != nil {
+		t.Fatalf("SaveRun drop: %v", err)
+	}
+
+	if err := st.DeleteRun("../evil"); !errors.Is(err, ErrInvalidRunID) {
+		t.Fatalf("DeleteRun invalid id = %v, want ErrInvalidRunID", err)
+	}
+	if err := st.DeleteRun("missing-run"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteRun missing = %v, want ErrNotFound", err)
+	}
+	if err := st.DeleteRun("drop-run"); err != nil {
+		t.Fatalf("DeleteRun(drop-run) failed: %v", err)
+	}
+	if _, err := st.GetRun("drop-run"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetRun after delete = %v, want ErrNotFound", err)
+	}
+	list, err := st.ListRuns()
+	if err != nil || len(list) != 1 || list[0].RunID != "keep-run" {
+		t.Fatalf("ListRuns after delete = %+v, err=%v", list, err)
+	}
+
+	st2, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	list2, err := st2.ListRuns()
+	if err != nil || len(list2) != 1 || list2[0].RunID != "keep-run" {
+		t.Fatalf("reopen ListRuns after delete = %+v, err=%v", list2, err)
+	}
+}
+
+func TestStoreCrossProcessTwoInstancesAndStaleLock(t *testing.T) {
+	dir := t.TempDir()
+	stA, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open stA: %v", err)
+	}
+	stB, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open stB: %v", err)
+	}
+
+	base := time.Date(2026, 4, 3, 8, 0, 0, 0, time.UTC)
+	const perStore = 20
+	var wg sync.WaitGroup
+	errCh := make(chan error, perStore*2)
+
+	runWriter := func(st *Store, prefix string) {
+		defer wg.Done()
+		for i := 0; i < perStore; i++ {
+			id := fmt.Sprintf("%s-%02d", prefix, i)
+			if err := st.SaveRun(sampleRun(id, base.Add(time.Duration(i)*time.Second), 85, 0)); err != nil {
+				errCh <- fmt.Errorf("%s SaveRun: %w", id, err)
+				return
+			}
+			if _, err := st.ListRuns(); err != nil {
+				errCh <- fmt.Errorf("%s ListRuns: %w", id, err)
+				return
+			}
+		}
+	}
+
+	wg.Add(2)
+	go runWriter(stA, "procA")
+	go runWriter(stB, "procB")
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent dual-store error: %v", err)
+	}
+
+	// Both instances must observe ALL 40 runs with zero lost index entries.
+	listA, err := stA.ListRuns()
+	if err != nil || len(listA) != perStore*2 {
+		t.Fatalf("stA ListRuns len = %d (want %d), err=%v", len(listA), perStore*2, err)
+	}
+	listB, err := stB.ListRuns()
+	if err != nil || len(listB) != perStore*2 {
+		t.Fatalf("stB ListRuns len = %d (want %d), err=%v", len(listB), perStore*2, err)
+	}
+
+	// Simulate a crashed process leaving a stale lockfile (>30s old).
+	lockPath := filepath.Join(dir, lockFileName)
+	if err := os.WriteFile(lockPath, []byte("stale-pid"), 0o600); err != nil {
+		t.Fatalf("write stale lock: %v", err)
+	}
+	oldTime := time.Now().Add(-60 * time.Second)
+	if err := os.Chtimes(lockPath, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes stale lock: %v", err)
+	}
+	if err := stA.SaveRun(sampleRun("after-stale-lock", base.Add(time.Hour), 99, 0)); err != nil {
+		t.Fatalf("SaveRun after stale lock failed: %v", err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected lockfile removed after release, stat err=%v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".stale-") {
+			t.Fatalf("leftover stale lock temp file: %s", e.Name())
+		}
+	}
+}
+
+func TestLockOwnerTokenSafeRelease(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), lockFileName)
+
+	release, err := acquireLock(lockPath, time.Second)
+	if err != nil {
+		t.Fatalf("acquireLock: %v", err)
+	}
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lockfile: %v", err)
+	}
+	if !strings.HasPrefix(string(raw), "token=") {
+		t.Fatalf("lockfile missing owner token prefix: %q", string(raw))
+	}
+
+	// Simulate another live process replacing the lockfile with its own token.
+	otherContent := "token=other-live-owner\npid=99999\n"
+	if err := os.WriteFile(lockPath, []byte(otherContent), 0o600); err != nil {
+		t.Fatalf("overwrite lockfile: %v", err)
+	}
+
+	// Releasing our old handle MUST NOT unlink the other owner's lockfile.
+	release()
+
+	after, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("expected other owner's lockfile to remain, read err=%v", err)
+	}
+	if string(after) != otherContent {
+		t.Fatalf("lockfile content changed: got %q, want %q", string(after), otherContent)
+	}
+}
+
+func TestLockUnremovableStaleLockRespectsTimeout(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), lockFileName)
+
+	// Create a stale regular lockfile (>30s old) and simulate an unremovable file
+	// (e.g. permission denied or open handle on Windows) across platforms.
+	if err := os.WriteFile(lockPath, []byte("token=dead-owner\npid=1\n"), 0o600); err != nil {
+		t.Fatalf("write stale lock: %v", err)
+	}
+	oldTime := time.Now().Add(-60 * time.Second)
+	if err := os.Chtimes(lockPath, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes stale lock: %v", err)
+	}
+
+	origRename := renameLockFile
+	attempts := 0
+	renameLockFile = func(oldpath, newpath string) error {
+		attempts++
+		return errors.New("permission denied")
+	}
+	t.Cleanup(func() { renameLockFile = origRename })
+
+	start := time.Now()
+	_, err := acquireLock(lockPath, 120*time.Millisecond)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error on unremovable stale lock, got nil")
+	}
+	if !strings.Contains(err.Error(), "timeout") || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("expected timeout error wrapping last reclaim error, got: %v", err)
+	}
+	if elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("unexpected elapsed time waiting for timeout: %v", elapsed)
+	}
+	// Backoff of 5-15ms keeps retries well below a busy-spin count (~8-25 attempts in 120ms).
+	if attempts == 0 || attempts > 50 {
+		t.Fatalf("unexpected retry count %d in %v (possible busy-spin)", attempts, elapsed)
+	}
+}

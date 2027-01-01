@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AriesDjae/bijih/internal/domain"
@@ -15,17 +16,22 @@ const (
 	bpsScale                  = 10_000
 	fuelKtKmScale             = 100_000
 	kgToMgScale               = 1_000_000
+	gramToUgScale             = 1_000_000
 	haulageVarianceLimitBps   = 350
 	closureErrorLimitBps      = 250
 	minCuRecoveryFloorBps     = 8400
 	targetRecoveryMaxDropBps  = 300
 	fuelDriftAlertThresholdBp = 1800
+	minSmelterRecoveryBps     = 9550
+	solidsClosureLimitBps     = 200
+	auClosureLimitBps         = 300
 )
 
 var (
 	bigBpsScale      = big.NewInt(bpsScale)
 	bigFuelKtKmScale = big.NewInt(fuelKtKmScale)
 	bigKgToMgScale   = big.NewInt(kgToMgScale)
+	bigGramToUgScale = big.NewInt(gramToUgScale)
 )
 
 // Reconcile executes exact integer metallurgical mass-balance and fleet fuel-efficiency
@@ -40,10 +46,17 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 	haulageVarAbs := new(big.Int).Abs(big.NewInt(haulageVarianceKg))
 	haulageVarianceBps := bigScaleDiv(haulageVarAbs, bigBpsScale, big.NewInt(in.PitDispatchOreKg))
 
-	// Exact copper mass accounting: 1 kg * 1 ppm = 1 mg.
-	feedCuBig := bigMulInt64(in.ConcentratorFeedOreKg, in.FeedCuGradePPM)
-	concCuBig := bigMulInt64(in.ConcentrateMassKg, in.ConcentrateCuGradePPM)
-	tailCuBig := bigMulInt64(in.TailingMassKg, in.TailingCuGradePPM)
+	// Dry tonnage conversion (WMT -> DMT); when moisture is 0, DryKg == WetKg.
+	feedDryFactor := big.NewInt(bpsScale - in.FeedMoistureBps)
+	concDryFactor := big.NewInt(bpsScale - in.ConcMoistureBps)
+	feedDryOreBig := bigScaleDivBig(big.NewInt(in.ConcentratorFeedOreKg), feedDryFactor, bigBpsScale)
+	concDryBig := bigScaleDivBig(big.NewInt(in.ConcentrateMassKg), concDryFactor, bigBpsScale)
+	tailDryBig := big.NewInt(in.TailingMassKg)
+
+	// Exact copper mass accounting on dry tonnage: 1 kg * 1 ppm = 1 mg.
+	feedCuBig := new(big.Int).Mul(feedDryOreBig, big.NewInt(in.FeedCuGradePPM))
+	concCuBig := new(big.Int).Mul(concDryBig, big.NewInt(in.ConcentrateCuGradePPM))
+	tailCuBig := new(big.Int).Mul(tailDryBig, big.NewInt(in.TailingCuGradePPM))
 
 	accountedCuBig := new(big.Int).Add(concCuBig, tailCuBig)
 	unaccountedCuBig := new(big.Int).Sub(feedCuBig, accountedCuBig)
@@ -52,10 +65,31 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 	closureErrorBps := bigScaleDiv(unaccountedAbsBig, bigBpsScale, feedCuBig)
 	cuRecoveryBps := bigScaleDiv(concCuBig, bigBpsScale, feedCuBig)
 
-	// Smelter copper recovery: cathode Cu (kg -> mg) / smelter concentrate feed Cu (kg * ppm = mg).
-	smelterFeedCuBig := bigMulInt64(in.SmelterFeedConcentrateKg, in.ConcentrateCuGradePPM)
+	// Smelter copper recovery on dry smelter concentrate feed.
+	smelterDryFeedBig := bigScaleDivBig(big.NewInt(in.SmelterFeedConcentrateKg), concDryFactor, bigBpsScale)
+	smelterFeedCuBig := new(big.Int).Mul(smelterDryFeedBig, big.NewInt(in.ConcentrateCuGradePPM))
 	cathodeCuBig := new(big.Int).Mul(big.NewInt(in.SmelterCathodeCuKg), bigKgToMgScale)
 	smelterRecoveryBps := bigScaleDiv(cathodeCuBig, bigBpsScale, smelterFeedCuBig)
+
+	// Exact gold (Au) mass accounting in micrograms: 1 kg * 1 ppb = 1 ug.
+	feedAuBig := new(big.Int).Mul(feedDryOreBig, big.NewInt(in.FeedAuGradePPB))
+	concAuBig := new(big.Int).Mul(concDryBig, big.NewInt(in.ConcentrateAuGradePPB))
+	tailAuBig := new(big.Int).Mul(tailDryBig, big.NewInt(in.TailingAuGradePPB))
+	accountedAuBig := new(big.Int).Add(concAuBig, tailAuBig)
+	unaccountedAuBig := new(big.Int).Sub(feedAuBig, accountedAuBig)
+	unaccountedAuAbsBig := new(big.Int).Abs(unaccountedAuBig)
+	auRecoveryBps := bigScaleDiv(concAuBig, bigBpsScale, feedAuBig)
+	auClosureErrorBps := bigScaleDiv(unaccountedAuAbsBig, bigBpsScale, feedAuBig)
+
+	smelterFeedAuBig := new(big.Int).Mul(smelterDryFeedBig, big.NewInt(in.ConcentrateAuGradePPB))
+	doreAuBig := new(big.Int).Mul(big.NewInt(in.SmelterDoreAuGrams), bigGramToUgScale)
+	smelterAuRecoveryBps := bigScaleDiv(doreAuBig, bigBpsScale, smelterFeedAuBig)
+
+	// Solids mass conservation across dry streams and stockpile inventory delta.
+	accountedSolidsBig := new(big.Int).Add(concDryBig, tailDryBig)
+	accountedSolidsBig.Add(accountedSolidsBig, big.NewInt(in.StockpileDeltaKg))
+	solidsGapBig := new(big.Int).Abs(new(big.Int).Sub(feedDryOreBig, accountedSolidsBig))
+	solidsClosureErrorBps := bigScaleDiv(solidsGapBig, bigBpsScale, feedDryOreBig)
 
 	// Haul fleet specific fuel consumption: 100x L/(kt*km) = L * 100,000 / tonne_km.
 	fuelLPerKtKmBps := bigScaleDiv(big.NewInt(in.FleetFuelLitres), bigFuelKtKmScale, big.NewInt(in.FleetHaulTonneKm))
@@ -65,6 +99,11 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 		diff := new(big.Int).Sub(big.NewInt(fuelLPerKtKmBps), big.NewInt(in.BaselineFuelLPerKtKmBps))
 		fuelDriftBps = bigScaleDiv(diff, bigBpsScale, big.NewInt(in.BaselineFuelLPerKtKmBps))
 	}
+
+	smelterRecBreach := in.SmelterFeedConcentrateKg > 0 && smelterRecoveryBps < minSmelterRecoveryBps
+	solidsBreach := feedDryOreBig.Sign() > 0 && solidsClosureErrorBps > solidsClosureLimitBps
+	auBreach := feedAuBig.Sign() > 0 && auClosureErrorBps > auClosureLimitBps
+	bijih018Triggered := smelterRecBreach || solidsBreach || auBreach
 
 	report := domain.MassBalanceReport{
 		ShiftID:                 in.ShiftID,
@@ -85,7 +124,19 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 		FuelLPerKtKmBps:         fuelLPerKtKmBps,
 		BaselineFuelLPerKtKmBps: in.BaselineFuelLPerKtKmBps,
 		FuelDriftBps:            fuelDriftBps,
-		Balanced:                haulageVarianceBps <= haulageVarianceLimitBps && closureErrorBps <= closureErrorLimitBps,
+		FeedDryOreKg:            bigToInt64Clamped(feedDryOreBig),
+		ConcentrateDryKg:        bigToInt64Clamped(concDryBig),
+		TailingDryKg:            bigToInt64Clamped(tailDryBig),
+		StockpileDeltaKg:        in.StockpileDeltaKg,
+		SolidsClosureErrorBps:   solidsClosureErrorBps,
+		FeedAuUg:                bigToInt64Clamped(feedAuBig),
+		ConcentrateAuUg:         bigToInt64Clamped(concAuBig),
+		TailingAuUg:             bigToInt64Clamped(tailAuBig),
+		UnaccountedAuUg:         bigToInt64Clamped(unaccountedAuBig),
+		AuRecoveryBps:           auRecoveryBps,
+		AuClosureErrorBps:       auClosureErrorBps,
+		SmelterAuRecoveryBps:    smelterAuRecoveryBps,
+		Balanced:                haulageVarianceBps <= haulageVarianceLimitBps && closureErrorBps <= closureErrorLimitBps && !bijih018Triggered,
 		Alerts:                  make([]domain.Alert, 0),
 	}
 
@@ -93,8 +144,8 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 	if haulageVarianceBps > haulageVarianceLimitBps {
 		if alert, ok := buildReconcileAlert(
 			"BIJIH013",
-			"CRUSHER-BELT-01",
-			"MINE-CRUSH-BELT01",
+			"CR-PRI-01",
+			"SITE-CRUSH-PRI-01",
 			domain.ZoneCrushing,
 			in.ShiftID,
 			in.MeasuredAt,
@@ -118,8 +169,8 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 	if closureErrorBps > closureErrorLimitBps {
 		if alert, ok := buildReconcileAlert(
 			"BIJIH014",
-			"CONC-MASSBAL-01",
-			"PLANT-CONC-MB01",
+			"ML-FLOT-01",
+			"SITE-MILL-FLOT-01",
 			domain.ZoneConcentrator,
 			in.ShiftID,
 			in.MeasuredAt,
@@ -151,8 +202,8 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 			}
 			if alert, ok := buildReconcileAlert(
 				"BIJIH015",
-				"CONC-FLOT-01",
-				"PLANT-CONC-FLOT01",
+				"ML-FLOT-01",
+				"SITE-MILL-FLOT-01",
 				domain.ZoneConcentrator,
 				in.ShiftID,
 				in.MeasuredAt,
@@ -178,7 +229,7 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 		if alert, ok := buildReconcileAlert(
 			"BIJIH016",
 			"HAUL-FLEET",
-			"MINE-PIT-FLEET",
+			"SITE-PIT-FLEET",
 			domain.ZoneOpenPit,
 			in.ShiftID,
 			in.MeasuredAt,
@@ -193,6 +244,54 @@ func Reconcile(in domain.MassBalanceInput) (domain.MassBalanceReport, error) {
 				"fuel_drift_bps":                strconv.FormatInt(fuelDriftBps, 10),
 				"fleet_fuel_litres":             strconv.FormatInt(in.FleetFuelLitres, 10),
 				"fleet_haul_tonne_km":           strconv.FormatInt(in.FleetHaulTonneKm, 10),
+			},
+		); ok {
+			report.Alerts = append(report.Alerts, alert)
+		}
+	}
+
+	// BIJIH018: Smelter Recovery (< 95.50%), Solids Conservation (> 2.00%), or Gold Closure (> 3.00%)
+	if bijih018Triggered {
+		var reasons []string
+		metric := "au_closure_error_pct"
+		observed := domain.BpsToPercent(auClosureErrorBps)
+		threshold := domain.BpsToPercent(auClosureLimitBps)
+		if smelterRecBreach {
+			reasons = append(reasons, fmt.Sprintf("smelter cathode Cu recovery %.2f%% fell below 95.50%%", domain.BpsToPercent(smelterRecoveryBps)))
+			metric = "smelter_cu_recovery_pct"
+			observed = domain.BpsToPercent(smelterRecoveryBps)
+			threshold = domain.BpsToPercent(minSmelterRecoveryBps)
+		}
+		if solidsBreach {
+			reasons = append(reasons, fmt.Sprintf("dry solids conservation error %.2f%% exceeded 2.00%%", domain.BpsToPercent(solidsClosureErrorBps)))
+			if !smelterRecBreach {
+				metric = "solids_closure_error_pct"
+				observed = domain.BpsToPercent(solidsClosureErrorBps)
+				threshold = domain.BpsToPercent(solidsClosureLimitBps)
+			}
+		}
+		if auBreach {
+			reasons = append(reasons, fmt.Sprintf("gold (Au) closure error %.2f%% exceeded 3.00%%", domain.BpsToPercent(auClosureErrorBps)))
+		}
+		if alert, ok := buildReconcileAlert(
+			"BIJIH018",
+			"SM-FF-01",
+			"SITE-SMELT-FF-01",
+			domain.ZoneSmelter,
+			in.ShiftID,
+			in.MeasuredAt,
+			fmt.Sprintf("Shift %s smelter/mass-balance breach: %s", in.ShiftID, strings.Join(reasons, "; ")),
+			metric,
+			observed,
+			threshold,
+			"%",
+			map[string]string{
+				"smelter_recovery_bps":     strconv.FormatInt(smelterRecoveryBps, 10),
+				"solids_closure_error_bps": strconv.FormatInt(solidsClosureErrorBps, 10),
+				"au_closure_error_bps":     strconv.FormatInt(auClosureErrorBps, 10),
+				"feed_dry_ore_kg":          feedDryOreBig.String(),
+				"feed_au_ug":               feedAuBig.String(),
+				"unaccounted_au_ug":        unaccountedAuBig.String(),
 			},
 		); ok {
 			report.Alerts = append(report.Alerts, alert)
@@ -238,17 +337,16 @@ func buildReconcileAlert(
 	}, true
 }
 
-func bigMulInt64(a, b int64) *big.Int {
-	return new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
+func bigScaleDivBig(num, scale, den *big.Int) *big.Int {
+	if den == nil || den.Sign() == 0 {
+		return new(big.Int)
+	}
+	prod := new(big.Int).Mul(num, scale)
+	return new(big.Int).Quo(prod, den)
 }
 
 func bigScaleDiv(num, scale, den *big.Int) int64 {
-	if den == nil || den.Sign() == 0 {
-		return 0
-	}
-	prod := new(big.Int).Mul(num, scale)
-	q := new(big.Int).Quo(prod, den)
-	return bigToInt64Clamped(q)
+	return bigToInt64Clamped(bigScaleDivBig(num, scale, den))
 }
 
 func bigToInt64Clamped(v *big.Int) int64 {

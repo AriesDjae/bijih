@@ -23,6 +23,7 @@ type Config struct {
 	RecoveryFrames int
 	ReconcileIters int
 	EvalSeeds      int
+	FsyncSamples   int
 }
 
 // DefaultConfig returns realistic local benchmark sizes.
@@ -32,6 +33,7 @@ func DefaultConfig() Config {
 		RecoveryFrames: 10_000,
 		ReconcileIters: 10_000,
 		EvalSeeds:      5,
+		FsyncSamples:   50,
 	}
 }
 
@@ -48,6 +50,10 @@ type Result struct {
 	IngestDurationMs   float64   `json:"ingest_duration_ms"`
 	IngestFramesPerSec float64   `json:"ingest_frames_per_sec"`
 	WALBytes           int64     `json:"wal_bytes"`
+	FsyncSamples       int       `json:"fsync_samples"`
+	FsyncP50Ms         float64   `json:"fsync_p50_ms"`
+	FsyncP95Ms         float64   `json:"fsync_p95_ms"`
+	FsyncP99Ms         float64   `json:"fsync_p99_ms"`
 	RecoveryFrames     int       `json:"recovery_frames"`
 	RecoveredFrames    int       `json:"recovered_frames"`
 	CorruptTruncated   int       `json:"corrupt_truncated"`
@@ -80,6 +86,9 @@ func Run(cfg Config) (Result, error) {
 	}
 	if cfg.EvalSeeds <= 0 {
 		cfg.EvalSeeds = DefaultConfig().EvalSeeds
+	}
+	if cfg.FsyncSamples <= 0 {
+		cfg.FsyncSamples = DefaultConfig().FsyncSamples
 	}
 
 	tmpDir, err := os.MkdirTemp("", "bijih-bench-*")
@@ -196,27 +205,78 @@ func Run(cfg Config) (Result, error) {
 	res.CorruptTruncated = recStats.CorruptFramesTrunc
 	res.RecoveryDurationMs = float64(recDur.Microseconds()) / 1000.0
 
-	// 3. Multi-seed fault detection recall, nominal false alarms, and audit chain integrity.
+	// 2b. Durable per-frame WAL fsync latency (SyncOnAppend: true).
+	fsyncTicks := (cfg.FsyncSamples / len(assets)) + 1
+	fsyncDS := sim.GenerateShift(55, sim.ScenarioNominal, fsyncTicks)
+	fsyncCount := min(cfg.FsyncSamples, len(fsyncDS.Frames))
+	fsyncPath := filepath.Join(tmpDir, "fsync.wal")
+	fsyncSp, _, err := spool.OpenWithOptions(fsyncPath, spool.Options{SyncOnAppend: true})
+	if err != nil {
+		return Result{}, fmt.Errorf("open fsync wal: %w", err)
+	}
+	latencies := make([]float64, 0, fsyncCount)
+	for i := 0; i < fsyncCount; i++ {
+		t0 := time.Now()
+		if _, err := fsyncSp.Append(fsyncDS.Frames[i]); err != nil {
+			_ = fsyncSp.Close()
+			return Result{}, fmt.Errorf("fsync append %d: %w", i, err)
+		}
+		latencies = append(latencies, float64(time.Since(t0).Microseconds())/1000.0)
+	}
+	_ = fsyncSp.Close()
+	slices.Sort(latencies)
+	res.FsyncSamples = len(latencies)
+	res.FsyncP50Ms = percentileMs(latencies, 50)
+	res.FsyncP95Ms = percentileMs(latencies, 95)
+	res.FsyncP99Ms = percentileMs(latencies, 99)
+
+	// 3. Multi-seed 18-rule fault recall, nominal false alarms, and audit chain integrity THROUGH real WAL spool.
 	for i := 0; i < cfg.EvalSeeds; i++ {
 		nom := sim.GenerateShift(int64(101+i), sim.ScenarioNominal, 30)
-		nomAlerts, _ := evaluateDataset(nom)
+		nomAlerts, _, err := evaluateDatasetViaWAL(tmpDir, fmt.Sprintf("nom-%d", i), nom)
+		if err != nil {
+			return Result{}, err
+		}
 		res.NominalFalseAlarms += len(nomAlerts)
 
 		flt := sim.GenerateShift(int64(201+i), sim.ScenarioFaultShift, 30)
-		fltAlerts, outbox := evaluateDataset(flt)
-		seenRules := make(map[string]struct{}, len(fltAlerts))
+		fltAlerts, fltOutbox, err := evaluateDatasetViaWAL(tmpDir, fmt.Sprintf("flt-%d", i), flt)
+		if err != nil {
+			return Result{}, err
+		}
+		smt := sim.GenerateShift(int64(301+i), sim.ScenarioSmelterUpset, 30)
+		smtAlerts, smtOutbox, err := evaluateDatasetViaWAL(tmpDir, fmt.Sprintf("smt-%d", i), smt)
+		if err != nil {
+			return Result{}, err
+		}
+
+		seenRules := make(map[string]struct{}, len(fltAlerts)+len(smtAlerts))
 		for _, a := range fltAlerts {
 			seenRules[a.RuleID] = struct{}{}
 		}
+		for _, a := range smtAlerts {
+			seenRules[a.RuleID] = struct{}{}
+		}
+
+		expectedUnion := make(map[string]struct{}, 18)
 		for _, expected := range flt.ExpectedFaultRules {
+			expectedUnion[expected] = struct{}{}
+		}
+		for _, expected := range smt.ExpectedFaultRules {
+			expectedUnion[expected] = struct{}{}
+		}
+		for expected := range expectedUnion {
 			res.ExpectedRulesTotal++
 			if _, ok := seenRules[expected]; ok {
 				res.DetectedRulesTotal++
 			}
 		}
-		res.AuditChainsChecked++
-		if ok, err := erp.VerifyAuditChain(outbox.AuditLog()); err == nil && ok {
-			res.AuditChainsValid++
+
+		for _, ob := range []*erp.Outbox{fltOutbox, smtOutbox} {
+			res.AuditChainsChecked++
+			if ok, err := erp.VerifyAuditChain(ob.AuditLog()); err == nil && ok {
+				res.AuditChainsValid++
+			}
 		}
 	}
 	if res.ExpectedRulesTotal > 0 {
@@ -245,21 +305,29 @@ func Run(cfg Config) (Result, error) {
 	return res, nil
 }
 
-func evaluateDataset(ds sim.ShiftDataset) ([]domain.Alert, *erp.Outbox) {
-	seen := make(map[string]struct{}, len(ds.Frames))
-	deduped := make([]domain.TelemetryFrame, 0, len(ds.Frames))
-	dups := 0
-	for _, f := range ds.Frames {
-		k := domain.DedupKey(f.AssetID, f.EventID)
-		if _, ok := seen[k]; ok {
-			dups++
-			continue
-		}
-		seen[k] = struct{}{}
-		deduped = append(deduped, f)
+func evaluateDatasetViaWAL(tmpDir, label string, ds sim.ShiftDataset) ([]domain.Alert, *erp.Outbox, error) {
+	walPath := filepath.Join(tmpDir, "eval-"+label+".wal")
+	sp, _, err := spool.Open(walPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open eval wal %s: %w", label, err)
 	}
+	st, err := sp.AppendBatch(ds.Frames)
+	if err != nil {
+		_ = sp.Close()
+		return nil, nil, fmt.Errorf("append eval wal %s: %w", label, err)
+	}
+	replayed := make([]domain.TelemetryFrame, 0, st.FramesAccepted)
+	if err := sp.Replay(func(f domain.TelemetryFrame) error {
+		replayed = append(replayed, f)
+		return nil
+	}); err != nil {
+		_ = sp.Close()
+		return nil, nil, fmt.Errorf("replay eval wal %s: %w", label, err)
+	}
+	_ = sp.Close()
+
 	eng := rules.NewEngine(ds.Assets)
-	alerts, _ := eng.EvaluateStream(deduped, dups)
+	alerts, _, _ := eng.EvaluateStreamWithOptions(replayed, st.DuplicatesDropped, st.DuplicatesByAsset, rules.EvaluateOptions{ExpectAllAssets: true})
 	if mb, err := reconcile.Reconcile(ds.MassBalance); err == nil {
 		alerts = append(alerts, mb.Alerts...)
 	}
@@ -271,7 +339,21 @@ func evaluateDataset(ds sim.ShiftDataset) ([]domain.Alert, *erp.Outbox) {
 	})
 	ob := erp.NewOutbox()
 	ob.SyncFromAlerts(alerts, ds.MassBalance.MeasuredAt)
-	return alerts, ob
+	return alerts, ob, nil
+}
+
+func percentileMs(sorted []float64, pct int) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	rank := (pct*len(sorted) + 99) / 100
+	if rank < 1 {
+		rank = 1
+	}
+	if rank > len(sorted) {
+		rank = len(sorted)
+	}
+	return sorted[rank-1]
 }
 
 // RenderMarkdown renders a transparent, reproducible benchmark report.
@@ -294,11 +376,13 @@ func RenderMarkdown(r Result) string {
 		r.DuplicatesDropped, r.InjectedDuplicates)
 	fmt.Fprintf(&b, "| WAL Disk Footprint | CRC32C-framed binary WAL size | **%.2f MiB** |\n",
 		float64(r.WALBytes)/(1024*1024))
+	fmt.Fprintf(&b, "| Durable WAL Fsync Latency (`SyncOnAppend: true`, `%d` appends) | p50 / p95 / p99 | **%.2f ms / %.2f ms / %.2f ms** |\n",
+		r.FsyncSamples, r.FsyncP50Ms, r.FsyncP95Ms, r.FsyncP99Ms)
 	fmt.Fprintf(&b, "| Crash & Torn-Write WAL Recovery | Frames recovered cleanly (`%d` corrupt tail truncated) | **%d / %d** in **%.2f ms** |\n",
 		r.CorruptTruncated, r.RecoveredFrames, r.RecoveryFrames, r.RecoveryDurationMs)
-	fmt.Fprintf(&b, "| Multi-Seed Nominal Shifts (`%d` seeds) | False alarms | **%d** |\n",
+	fmt.Fprintf(&b, "| Multi-Seed Nominal Shifts via WAL (`%d` seeds) | False alarms | **%d** |\n",
 		r.NominalSeeds, r.NominalFalseAlarms)
-	fmt.Fprintf(&b, "| Multi-Seed Fault Shifts (`%d` seeds, `BIJIH001`–`BIJIH016`) | Planted fault recall | **%d / %d (%.1f%%)** |\n",
+	fmt.Fprintf(&b, "| Multi-Seed Fault Shifts via WAL (`%d` seeds, `BIJIH001`–`BIJIH018`) | Planted fault recall | **%d / %d (%.1f%%)** |\n",
 		r.FaultSeeds, r.DetectedRulesTotal, r.ExpectedRulesTotal, r.FaultRecallPct)
 	fmt.Fprintf(&b, "| SAP PM Governance Audit Trail | Valid SHA-256 hash chains | **%d / %d** |\n",
 		r.AuditChainsValid, r.AuditChainsChecked)
