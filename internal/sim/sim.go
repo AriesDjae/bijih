@@ -17,12 +17,20 @@ import (
 type Scenario string
 
 const (
-	ScenarioNominal     Scenario = "nominal"
-	ScenarioFaultShift  Scenario = "fault_shift"
-	ScenarioOutageStorm Scenario = "outage_storm"
+	ScenarioNominal      Scenario = "nominal"
+	ScenarioFaultShift   Scenario = "fault_shift"
+	ScenarioOutageStorm  Scenario = "outage_storm"
+	ScenarioSmelterUpset Scenario = "smelter_upset"
 
 	defaultTicks = 30
 	pcgStreamID  = uint64(0xB1714)
+
+	// shiftHours scales aggregated per-tick haul-truck telemetry rates to a
+	// physical 12-hour shift production balance.
+	shiftHours = 12
+	// haulCyclesPerHour models ~34.7-minute loaded/empty round-trip cycles for
+	// CAT 793F haul trucks across a ~4.4 km pit-to-crusher haul.
+	haulCyclesPerHour = 1.73
 )
 
 var shiftBaseTime = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
@@ -226,11 +234,17 @@ func GenerateShift(seed int64, scenario Scenario, ticks int) ShiftDataset {
 					outageDupCount,
 					&outageDupQueue,
 				)
+			case ScenarioSmelterUpset:
+				applySmelterUpsetMutations(&frame, asset, tick, ticks)
 			}
 
 			frames = append(frames, frame)
 		}
 	}
+
+	// Aggregate haul-truck telemetry BEFORE appending replay duplicates so pit dispatch
+	// tonnage, fuel litres, and haul tonne-km come directly from unique shift telemetry.
+	pitOreKg, fuelLitres, haulTkm := aggregateHaulTelemetry(frames, ticks)
 
 	// Emit buffered duplicate frames upon network reconnection.
 	if scenario == ScenarioFaultShift && len(faultBufferedDup) > 0 {
@@ -246,20 +260,25 @@ func GenerateShift(seed int64, scenario Scenario, ticks int) ShiftDataset {
 
 	switch scenario {
 	case ScenarioFaultShift:
-		massBalance = buildFaultMassBalance(shiftID, measuredAt)
+		massBalance = buildFaultMassBalance(shiftID, measuredAt, pitOreKg, fuelLitres, haulTkm)
 		expectedRules = []string{
 			"BIJIH001", "BIJIH002", "BIJIH003", "BIJIH004",
 			"BIJIH005", "BIJIH006", "BIJIH007", "BIJIH008",
 			"BIJIH009", "BIJIH010", "BIJIH011", "BIJIH012",
 			"BIJIH013", "BIJIH014", "BIJIH015", "BIJIH016",
 		}
+	case ScenarioSmelterUpset:
+		massBalance = buildSmelterUpsetMassBalance(shiftID, measuredAt, pitOreKg, fuelLitres, haulTkm)
+		expectedRules = []string{
+			"BIJIH003", "BIJIH017", "BIJIH018",
+		}
 	case ScenarioOutageStorm:
-		massBalance = buildNominalMassBalance(rng, shiftID, measuredAt)
+		massBalance = buildNominalMassBalance(rng, shiftID, measuredAt, pitOreKg, fuelLitres, haulTkm)
 		expectedRules = []string{
 			"BIJIH001", "BIJIH003", "BIJIH006", "BIJIH009", "BIJIH010",
 		}
 	default:
-		massBalance = buildNominalMassBalance(rng, shiftID, measuredAt)
+		massBalance = buildNominalMassBalance(rng, shiftID, measuredAt, pitOreKg, fuelLitres, haulTkm)
 		expectedRules = nil
 	}
 
@@ -499,58 +518,238 @@ func applyOutageStormMutations(
 	}
 }
 
-func buildNominalMassBalance(rng *rand.Rand, shiftID string, measuredAt time.Time) domain.MassBalanceInput {
-	// Balanced copper-gold concentrator and double-flash smelter shift:
-	// - Haulage variance: ~0.40% (< 0.8%)
-	// - Cu closure error: ~0.16% (< 0.5%)
-	// - Cu recovery: ~88.5% (target 88.0%)
-	// - Fuel intensity: within +-1.2% of 92.00 L/(kt*km) baseline (< 2%)
-	beltDelta := int64(rng.IntN(200_001)) - 100_000 // +-100t -> variance stays in [0.32%, 0.48%]
-	fuelJitter := int64(rng.IntN(401)) - 200        // +-200L -> fuel stays in [92.12, 92.88] L/(kt*km)
-
-	return domain.MassBalanceInput{
-		ShiftID:                  shiftID,
-		MeasuredAt:               measuredAt,
-		PitDispatchOreKg:         120_000_000,
-		CrusherBeltScaleOreKg:    119_520_000 + beltDelta,
-		ConcentratorFeedOreKg:    119_500_000,
-		FeedCuGradePPM:           5_800, // 0.58% Cu -> 693,100,000,000 mg Cu
-		ConcentrateMassKg:        2_315_000,
-		ConcentrateCuGradePPM:    265_000, // 26.50% Cu -> 613,475,000,000 mg Cu (88.51% recovery)
-		TailingMassKg:            117_185_000,
-		TailingCuGradePPM:        670, // 0.067% Cu -> 78,513,950,000 mg Cu (0.16% closure error)
-		SmelterFeedConcentrateKg: 2_315_000,
-		SmelterCathodeCuKg:       598_100, // 97.49% smelter recovery
-		TargetRecoveryBps:        8_800,   // 88.00%
-		FleetFuelLitres:          48_100 + fuelJitter,
-		FleetHaulTonneKm:         520_000,
-		BaselineFuelLPerKtKmBps:  9_200, // 92.00 L/(kt*km)
+func applySmelterUpsetMutations(f *domain.TelemetryFrame, asset domain.Asset, tick, ticks int) {
+	switch asset.ID {
+	case "SM-FF-01":
+		// BIJIH017: early freeze-risk matte dip (< 1180 C), then refractory breach (>= 1310 C) at tick 18.
+		if tick == clampTick(6, ticks) && clampTick(6, ticks) != clampTick(18, ticks) {
+			f.MatteTempC = domain.Float64Ptr(1162.0)
+		}
+		if tick == clampTick(18, ticks) {
+			f.MatteTempC = domain.Float64Ptr(1332.0)
+		}
+	case "SM-OG-01":
+		// BIJIH003: smelter off-gas SO2 spike 340 ppm.
+		if tick == clampTick(18, ticks) {
+			f.SO2OffGasPPM = domain.Float64Ptr(340.0)
+		}
 	}
 }
 
-func buildFaultMassBalance(shiftID string, measuredAt time.Time) domain.MassBalanceInput {
-	// Deliberate metallurgical & energy reconciliation anomalies:
-	// - BIJIH013: Pit dispatch 125,000,000 kg vs crusher belt 118,500,000 kg (5.20% variance)
-	// - BIJIH014: Cu closure error 4.83% (> 3%)
-	// - BIJIH015: Cu recovery 81.20% (vs 88.00% target)
-	// - BIJIH016: Fuel intensity 112.24 L/(kt*km) vs 92.00 baseline (+22.00% drift)
+func aggregateHaulTelemetry(frames []domain.TelemetryFrame, ticks int) (pitOreKg, fuelLitres, haulTkm int64) {
+	if ticks <= 0 {
+		return 0, 0, 0
+	}
+	var sumPayload, sumFuel, sumTkm float64
+	for _, f := range frames {
+		if f.AssetKind != domain.AssetHaulTruck {
+			continue
+		}
+		if f.PayloadTonnes != nil {
+			sumPayload += *f.PayloadTonnes
+		}
+		if f.FuelRateLph != nil {
+			sumFuel += *f.FuelRateLph
+		}
+		if f.PayloadTonnes != nil && f.HaulDistanceKm != nil {
+			sumTkm += (*f.PayloadTonnes) * (*f.HaulDistanceKm)
+		}
+	}
+	invTicks := 1.0 / float64(ticks)
+	pitOreKg = int64(math.Round(sumPayload * invTicks * float64(shiftHours) * haulCyclesPerHour * 1000.0))
+	fuelLitres = int64(math.Round(sumFuel * invTicks * float64(shiftHours)))
+	haulTkm = int64(math.Round(sumTkm * invTicks * float64(shiftHours) * haulCyclesPerHour))
+	return pitOreKg, fuelLitres, haulTkm
+}
+
+func buildNominalMassBalance(rng *rand.Rand, shiftID string, measuredAt time.Time, pitOreKg, fuelLitres, haulTkm int64) domain.MassBalanceInput {
+	// Balanced AMMAN Batu Hijau copper-gold concentrator and double-flash smelter shift:
+	// - Haulage variance: 0.32%-0.48% (< 0.8%)
+	// - Moisture: 4.50% ore feed, 8.50% concentrate; exact solids conservation (0 bps error)
+	// - Cu recovery: ~88.5% (target 88.0%), Cu closure error < 0.1%, smelter Cu recovery ~97.5%
+	// - Au: 0.45 g/t feed, 18.5 g/t conc, 0.09 g/t tail (~0.75% closure error), ~96.5% dore recovery
+	// - Fuel intensity: coupled to haul-truck telemetry (~92.0 L/(kt*km) baseline)
+	const (
+		feedMoistureBps = int64(450)
+		concMoistureBps = int64(850)
+		feedCuPPM       = int64(5_800)
+		concCuPPM       = int64(265_000)
+		feedAuPPB       = int64(450)
+		concAuPPB       = int64(18_500)
+		tailAuPPB       = int64(90)
+	)
+	beltVarBps := int64(32 + rng.IntN(17)) // 0.32% .. 0.48%
+	beltOreKg := (pitOreKg * (10_000 - beltVarBps)) / 10_000
+	feedOreKg := beltOreKg
+	feedDryKg := (feedOreKg * (10_000 - feedMoistureBps)) / 10_000
+	feedCuMg := feedDryKg * feedCuPPM
+
+	concDryTargetKg := (feedCuMg * 8_850) / (10_000 * concCuPPM)
+	concWetKg := (concDryTargetKg * 10_000) / (10_000 - concMoistureBps)
+	concDryKg := (concWetKg * (10_000 - concMoistureBps)) / 10_000
+	tailDryKg := feedDryKg - concDryKg
+
+	concCuMg := concDryKg * concCuPPM
+	var tailCuPPM int64
+	if tailDryKg > 0 {
+		tailCuPPM = (feedCuMg - concCuMg) / tailDryKg
+	}
+	smelterCathodeCuKg := ((concCuMg * 9_750) / 10_000) / 1_000_000
+	smelterDoreAuGrams := ((concDryKg * concAuPPB * 9_650) / 10_000) / 1_000_000
+
 	return domain.MassBalanceInput{
 		ShiftID:                  shiftID,
 		MeasuredAt:               measuredAt,
-		PitDispatchOreKg:         125_000_000,
-		CrusherBeltScaleOreKg:    118_500_000,
-		ConcentratorFeedOreKg:    118_500_000,
-		FeedCuGradePPM:           5_800, // 687,300,000,000 mg Cu
-		ConcentrateMassKg:        2_146_500,
-		ConcentrateCuGradePPM:    260_000, // 558,090,000,000 mg Cu (81.20% recovery)
-		TailingMassKg:            116_353_500,
-		TailingCuGradePPM:        825, // 95,991,637,500 mg Cu (4.83% closure error)
-		SmelterFeedConcentrateKg: 2_146_500,
-		SmelterCathodeCuKg:       541_350, // 97.00% smelter recovery
-		TargetRecoveryBps:        8_800,   // 88.00%
-		FleetFuelLitres:          56_120,  // 11,224 bps vs 9,200 baseline (+22.00%)
-		FleetHaulTonneKm:         500_000,
-		BaselineFuelLPerKtKmBps:  9_200, // 92.00 L/(kt*km)
+		PitDispatchOreKg:         pitOreKg,
+		CrusherBeltScaleOreKg:    beltOreKg,
+		ConcentratorFeedOreKg:    feedOreKg,
+		FeedMoistureBps:          feedMoistureBps,
+		FeedCuGradePPM:           feedCuPPM,
+		ConcentrateMassKg:        concWetKg,
+		ConcMoistureBps:          concMoistureBps,
+		ConcentrateCuGradePPM:    concCuPPM,
+		TailingMassKg:            tailDryKg,
+		TailingCuGradePPM:        tailCuPPM,
+		SmelterFeedConcentrateKg: concWetKg,
+		SmelterCathodeCuKg:       smelterCathodeCuKg,
+		TargetRecoveryBps:        8_800,
+		FeedAuGradePPB:           feedAuPPB,
+		ConcentrateAuGradePPB:    concAuPPB,
+		TailingAuGradePPB:        tailAuPPB,
+		SmelterDoreAuGrams:       smelterDoreAuGrams,
+		FleetFuelLitres:          fuelLitres,
+		FleetHaulTonneKm:         haulTkm,
+		BaselineFuelLPerKtKmBps:  9_200,
+	}
+}
+
+func buildFaultMassBalance(shiftID string, measuredAt time.Time, pitOreKg, fuelLitres, haulTkm int64) domain.MassBalanceInput {
+	// Deliberate metallurgical & energy reconciliation anomalies scoped to BIJIH013-BIJIH016:
+	// - BIJIH013: 5.20% pit-to-crusher haulage variance
+	// - BIJIH014: ~4.83% Cu closure error (> 2.50%)
+	// - BIJIH015: ~81.20% Cu recovery (vs 88.00% target)
+	// - BIJIH016: +22.00% fleet fuel intensity drift
+	// BIJIH018 stays clear: smelter Cu recovery 97.00%, solids closure 0%, Au closure < 1%.
+	const (
+		feedMoistureBps = int64(450)
+		concMoistureBps = int64(850)
+		feedCuPPM       = int64(5_800)
+		concCuPPM       = int64(260_000)
+		feedAuPPB       = int64(450)
+		concAuPPB       = int64(18_500)
+		tailAuPPB       = int64(115)
+	)
+	beltOreKg := (pitOreKg * 9_480) / 10_000
+	feedOreKg := beltOreKg
+	feedDryKg := (feedOreKg * (10_000 - feedMoistureBps)) / 10_000
+	feedCuMg := feedDryKg * feedCuPPM
+
+	concDryTargetKg := (feedCuMg * 8_120) / (10_000 * concCuPPM)
+	concWetKg := (concDryTargetKg * 10_000) / (10_000 - concMoistureBps)
+	concDryKg := (concWetKg * (10_000 - concMoistureBps)) / 10_000
+	tailDryKg := feedDryKg - concDryKg
+
+	concCuMg := concDryKg * concCuPPM
+	tailCuTargetMg := (feedCuMg * (10_000 - 8_120 - 483)) / 10_000
+	var tailCuPPM int64
+	if tailDryKg > 0 {
+		tailCuPPM = tailCuTargetMg / tailDryKg
+	}
+	smelterCathodeCuKg := ((concCuMg * 9_700) / 10_000) / 1_000_000
+	smelterDoreAuGrams := ((concDryKg * concAuPPB * 9_680) / 10_000) / 1_000_000
+	faultFuelLitres := (fuelLitres * 12_200) / 10_000
+
+	return domain.MassBalanceInput{
+		ShiftID:                  shiftID,
+		MeasuredAt:               measuredAt,
+		PitDispatchOreKg:         pitOreKg,
+		CrusherBeltScaleOreKg:    beltOreKg,
+		ConcentratorFeedOreKg:    feedOreKg,
+		FeedMoistureBps:          feedMoistureBps,
+		FeedCuGradePPM:           feedCuPPM,
+		ConcentrateMassKg:        concWetKg,
+		ConcMoistureBps:          concMoistureBps,
+		ConcentrateCuGradePPM:    concCuPPM,
+		TailingMassKg:            tailDryKg,
+		TailingCuGradePPM:        tailCuPPM,
+		SmelterFeedConcentrateKg: concWetKg,
+		SmelterCathodeCuKg:       smelterCathodeCuKg,
+		TargetRecoveryBps:        8_800,
+		FeedAuGradePPB:           feedAuPPB,
+		ConcentrateAuGradePPB:    concAuPPB,
+		TailingAuGradePPB:        tailAuPPB,
+		SmelterDoreAuGrams:       smelterDoreAuGrams,
+		FleetFuelLitres:          faultFuelLitres,
+		FleetHaulTonneKm:         haulTkm,
+		BaselineFuelLPerKtKmBps:  9_200,
+	}
+}
+
+func buildSmelterUpsetMassBalance(shiftID string, measuredAt time.Time, pitOreKg, fuelLitres, haulTkm int64) domain.MassBalanceInput {
+	// Deliberate BIJIH018 upset while keeping BIJIH013-BIJIH016 nominal:
+	// - Smelter cathode Cu recovery drops to ~92.5% (< 95.5%)
+	// - Dry solids conservation mismatch ~3.1% (> 2.0%)
+	// - Gold (Au) closure error ~4.8% (> 3.0%)
+	const (
+		feedMoistureBps = int64(450)
+		concMoistureBps = int64(850)
+		feedCuPPM       = int64(5_800)
+		concCuPPM       = int64(265_000)
+		feedAuPPB       = int64(450)
+		concAuPPB       = int64(18_500)
+	)
+	beltOreKg := (pitOreKg * 9_960) / 10_000
+	feedOreKg := beltOreKg
+	feedDryKg := (feedOreKg * (10_000 - feedMoistureBps)) / 10_000
+	feedCuMg := feedDryKg * feedCuPPM
+
+	concDryTargetKg := (feedCuMg * 8_850) / (10_000 * concCuPPM)
+	concWetKg := (concDryTargetKg * 10_000) / (10_000 - concMoistureBps)
+	concDryKg := (concWetKg * (10_000 - concMoistureBps)) / 10_000
+	solidsLossKg := (feedDryKg * 310) / 10_000
+	tailDryKg := feedDryKg - concDryKg - solidsLossKg
+
+	concCuMg := concDryKg * concCuPPM
+	var tailCuPPM int64
+	if tailDryKg > 0 {
+		tailCuPPM = (feedCuMg - concCuMg) / tailDryKg
+	}
+	smelterCathodeCuKg := ((concCuMg * 9_250) / 10_000) / 1_000_000
+
+	feedAuUg := feedDryKg * feedAuPPB
+	concAuUg := concDryKg * concAuPPB
+	var tailAuPPB int64
+	if tailDryKg > 0 {
+		tailAuTargetUg := (feedAuUg*(10_000-480))/10_000 - concAuUg
+		if tailAuTargetUg > 0 {
+			tailAuPPB = tailAuTargetUg / tailDryKg
+		}
+	}
+	smelterDoreAuGrams := ((concDryKg * concAuPPB * 9_180) / 10_000) / 1_000_000
+
+	return domain.MassBalanceInput{
+		ShiftID:                  shiftID,
+		MeasuredAt:               measuredAt,
+		PitDispatchOreKg:         pitOreKg,
+		CrusherBeltScaleOreKg:    beltOreKg,
+		ConcentratorFeedOreKg:    feedOreKg,
+		FeedMoistureBps:          feedMoistureBps,
+		FeedCuGradePPM:           feedCuPPM,
+		ConcentrateMassKg:        concWetKg,
+		ConcMoistureBps:          concMoistureBps,
+		ConcentrateCuGradePPM:    concCuPPM,
+		TailingMassKg:            tailDryKg,
+		TailingCuGradePPM:        tailCuPPM,
+		SmelterFeedConcentrateKg: concWetKg,
+		SmelterCathodeCuKg:       smelterCathodeCuKg,
+		TargetRecoveryBps:        8_800,
+		FeedAuGradePPB:           feedAuPPB,
+		ConcentrateAuGradePPB:    concAuPPB,
+		TailingAuGradePPB:        tailAuPPB,
+		SmelterDoreAuGrams:       smelterDoreAuGrams,
+		FleetFuelLitres:          fuelLitres,
+		FleetHaulTonneKm:         haulTkm,
+		BaselineFuelLPerKtKmBps:  9_200,
 	}
 }
 

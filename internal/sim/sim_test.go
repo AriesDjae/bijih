@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/AriesDjae/bijih/internal/domain"
+	"github.com/AriesDjae/bijih/internal/reconcile"
+	"github.com/AriesDjae/bijih/internal/rules"
 )
 
 func TestDefaultAssets(t *testing.T) {
@@ -56,7 +58,7 @@ func TestDefaultAssets(t *testing.T) {
 }
 
 func TestDeterminismAndDefaultTicks(t *testing.T) {
-	scenarios := []Scenario{ScenarioNominal, ScenarioFaultShift, ScenarioOutageStorm}
+	scenarios := []Scenario{ScenarioNominal, ScenarioFaultShift, ScenarioOutageStorm, ScenarioSmelterUpset}
 	for _, sc := range scenarios {
 		ds1 := GenerateShift(42, sc, 0) // <= 0 defaults to 30
 		ds2 := GenerateShift(42, sc, 30)
@@ -75,7 +77,7 @@ func TestDeterminismAndDefaultTicks(t *testing.T) {
 }
 
 func TestAllFramesAndMassBalanceValid(t *testing.T) {
-	scenarios := []Scenario{ScenarioNominal, ScenarioFaultShift, ScenarioOutageStorm}
+	scenarios := []Scenario{ScenarioNominal, ScenarioFaultShift, ScenarioOutageStorm, ScenarioSmelterUpset}
 	seeds := []int64{1, 42, 2026}
 	for _, sc := range scenarios {
 		for _, seed := range seeds {
@@ -168,27 +170,56 @@ func TestNominalCleanliness(t *testing.T) {
 			}
 		}
 
-		// Verify nominal mass balance tolerances.
+		// Verify nominal mass balance tolerances including moisture, Au, solids conservation & telemetry coupling.
 		mb := ds.MassBalance
-		haulVarPct := math.Abs(float64(mb.PitDispatchOreKg-mb.CrusherBeltScaleOreKg)) / float64(mb.PitDispatchOreKg) * 100
+		if mb.FeedMoistureBps != 450 || mb.ConcMoistureBps != 850 {
+			t.Fatalf("nominal moisture = (%d, %d), want (450, 850)", mb.FeedMoistureBps, mb.ConcMoistureBps)
+		}
+		if mb.FeedAuGradePPB != 450 || mb.ConcentrateAuGradePPB != 18_500 || mb.SmelterDoreAuGrams <= 0 {
+			t.Fatalf("nominal Au fields missing: feed=%d conc=%d dore=%d", mb.FeedAuGradePPB, mb.ConcentrateAuGradePPB, mb.SmelterDoreAuGrams)
+		}
+		// Verify PitDispatchOreKg, FleetFuelLitres, FleetHaulTonneKm are physically coupled to haul-truck telemetry.
+		var sumPayload, sumFuel, sumTkm float64
+		for _, f := range ds.Frames {
+			if f.AssetKind == domain.AssetHaulTruck {
+				sumPayload += *f.PayloadTonnes
+				sumFuel += *f.FuelRateLph
+				sumTkm += (*f.PayloadTonnes) * (*f.HaulDistanceKm)
+			}
+		}
+		wantPitKg := int64(math.Round((sumPayload / 30.0) * 12.0 * haulCyclesPerHour * 1000.0))
+		wantFuelL := int64(math.Round((sumFuel / 30.0) * 12.0))
+		wantTkm := int64(math.Round((sumTkm / 30.0) * 12.0 * haulCyclesPerHour))
+		if mb.PitDispatchOreKg != wantPitKg || mb.FleetFuelLitres != wantFuelL || mb.FleetHaulTonneKm != wantTkm {
+			t.Fatalf("telemetry coupling mismatch: got pit=%d fuel=%d tkm=%d, want pit=%d fuel=%d tkm=%d",
+				mb.PitDispatchOreKg, mb.FleetFuelLitres, mb.FleetHaulTonneKm, wantPitKg, wantFuelL, wantTkm)
+		}
+
+		rep, err := reconcile.Reconcile(mb)
+		if err != nil {
+			t.Fatalf("reconcile nominal failed: %v", err)
+		}
+		if !rep.Balanced || len(rep.Alerts) != 0 {
+			t.Fatalf("nominal reconcile not clean: balanced=%v alerts=%+v", rep.Balanced, rep.Alerts)
+		}
+		if rep.SolidsClosureErrorBps != 0 {
+			t.Fatalf("nominal SolidsClosureErrorBps = %d, want 0", rep.SolidsClosureErrorBps)
+		}
+		if rep.SmelterAuRecoveryBps < 9600 || rep.SmelterAuRecoveryBps > 9700 {
+			t.Fatalf("nominal SmelterAuRecoveryBps = %d, want ~9650", rep.SmelterAuRecoveryBps)
+		}
+		haulVarPct := math.Abs(float64(rep.HaulageVarianceBps)) / 100.0
 		if haulVarPct >= 0.8 {
 			t.Fatalf("nominal haulage variance %.3f%% >= 0.8%%", haulVarPct)
 		}
-		feedCu := mb.ConcentratorFeedOreKg * mb.FeedCuGradePPM
-		concCu := mb.ConcentrateMassKg * mb.ConcentrateCuGradePPM
-		tailCu := mb.TailingMassKg * mb.TailingCuGradePPM
-		closurePct := math.Abs(float64(feedCu-(concCu+tailCu))) / float64(feedCu) * 100
-		if closurePct >= 0.5 {
-			t.Fatalf("nominal Cu closure error %.3f%% >= 0.5%%", closurePct)
+		if math.Abs(float64(rep.ClosureErrorBps))/100.0 >= 0.5 {
+			t.Fatalf("nominal Cu closure error %.3f%% >= 0.5%%", float64(rep.ClosureErrorBps)/100.0)
 		}
-		recoveryPct := float64(concCu) / float64(feedCu) * 100
-		if recoveryPct < 88.0 || recoveryPct > 89.0 {
-			t.Fatalf("nominal Cu recovery %.2f%% outside ~88.5%%", recoveryPct)
+		if rep.CuRecoveryBps < 8800 || rep.CuRecoveryBps > 8900 {
+			t.Fatalf("nominal Cu recovery %d bps outside ~88.5%%", rep.CuRecoveryBps)
 		}
-		fuelBps := float64(mb.FleetFuelLitres*100_000) / float64(mb.FleetHaulTonneKm)
-		fuelDriftPct := math.Abs(fuelBps-float64(mb.BaselineFuelLPerKtKmBps)) / float64(mb.BaselineFuelLPerKtKmBps) * 100
-		if fuelDriftPct >= 2.0 {
-			t.Fatalf("nominal fuel drift %.2f%% >= 2%%", fuelDriftPct)
+		if math.Abs(float64(rep.FuelDriftBps))/100.0 >= 2.0 {
+			t.Fatalf("nominal fuel drift %.2f%% >= 2%%", float64(rep.FuelDriftBps)/100.0)
 		}
 	}
 }
@@ -351,31 +382,95 @@ func TestFaultShiftAnomalies(t *testing.T) {
 		t.Errorf("BIJIH010 HT-793-06 buffered frames = %d, want >= 8", buffered06)
 	}
 
-	// BIJIH013..BIJIH016 on MassBalance
+	// BIJIH013..BIJIH016 on MassBalance (with non-zero moisture & Au, BIJIH018 kept silent)
 	mb := ds.MassBalance
-	if mb.PitDispatchOreKg != 125_000_000 || mb.CrusherBeltScaleOreKg != 118_500_000 {
-		t.Errorf("BIJIH013 ore mass mismatch: pit=%d crusher=%d", mb.PitDispatchOreKg, mb.CrusherBeltScaleOreKg)
+	if mb.FeedMoistureBps == 0 || mb.ConcMoistureBps == 0 || mb.FeedAuGradePPB == 0 {
+		t.Errorf("expected non-zero moisture and Au grades in fault_shift: %+v", mb)
 	}
-	haulVarPct := float64(mb.PitDispatchOreKg-mb.CrusherBeltScaleOreKg) / float64(mb.PitDispatchOreKg) * 100
-	if math.Abs(haulVarPct-5.2) > 0.01 {
-		t.Errorf("BIJIH013 haulage variance = %.2f%%, want 5.20%%", haulVarPct)
+	rep, err := reconcile.Reconcile(mb)
+	if err != nil {
+		t.Fatalf("reconcile fault_shift failed: %v", err)
+	}
+	if rep.HaulageVarianceBps < 515 || rep.HaulageVarianceBps > 525 {
+		t.Errorf("BIJIH013 haulage variance = %d bps, want ~520 bps", rep.HaulageVarianceBps)
+	}
+	if rep.ClosureErrorBps <= 300 {
+		t.Errorf("BIJIH014 closure error = %d bps, want > 300 bps", rep.ClosureErrorBps)
+	}
+	if rep.CuRecoveryBps < 8100 || rep.CuRecoveryBps > 8140 {
+		t.Errorf("BIJIH015 Cu recovery = %d bps, want ~8120 bps", rep.CuRecoveryBps)
+	}
+	if rep.FuelDriftBps < 2150 || rep.FuelDriftBps > 2250 {
+		t.Errorf("BIJIH016 fuel drift = %d bps, want ~+2200 bps", rep.FuelDriftBps)
+	}
+	if rep.SmelterRecoveryBps < 9650 || rep.SolidsClosureErrorBps > 150 || rep.AuClosureErrorBps > 200 {
+		t.Errorf("fault_shift must stay clear of BIJIH018: smelter=%d solids=%d au=%d", rep.SmelterRecoveryBps, rep.SolidsClosureErrorBps, rep.AuClosureErrorBps)
+	}
+	gotMBRules := make(map[string]bool)
+	for _, a := range rep.Alerts {
+		gotMBRules[a.RuleID] = true
+	}
+	for _, want := range []string{"BIJIH013", "BIJIH014", "BIJIH015", "BIJIH016"} {
+		if !gotMBRules[want] {
+			t.Errorf("missing %s from fault_shift reconcile alerts", want)
+		}
+	}
+	if gotMBRules["BIJIH018"] {
+		t.Errorf("unexpected BIJIH018 in fault_shift reconcile alerts")
+	}
+}
+
+func TestSmelterUpsetScenario(t *testing.T) {
+	ds := GenerateShift(42, ScenarioSmelterUpset, 30)
+	wantRules := []string{"BIJIH003", "BIJIH017", "BIJIH018"}
+	if !reflect.DeepEqual(ds.ExpectedFaultRules, wantRules) {
+		t.Fatalf("ExpectedFaultRules=%v, want %v", ds.ExpectedFaultRules, wantRules)
 	}
 
-	feedCu := mb.ConcentratorFeedOreKg * mb.FeedCuGradePPM
-	concCu := mb.ConcentrateMassKg * mb.ConcentrateCuGradePPM
-	tailCu := mb.TailingMassKg * mb.TailingCuGradePPM
-	closurePct := math.Abs(float64(feedCu-(concCu+tailCu))) / float64(feedCu) * 100
-	if closurePct <= 3.0 {
-		t.Errorf("BIJIH014 closure error = %.2f%%, want > 3.0%%", closurePct)
+	var foundSurge, foundDip, foundSO2 bool
+	for _, f := range ds.Frames {
+		if f.AssetID == "SM-FF-01" && f.MatteTempC != nil {
+			if *f.MatteTempC == 1332.0 {
+				foundSurge = true
+			}
+			if *f.MatteTempC < 1180.0 {
+				foundDip = true
+			}
+		}
+		if f.AssetID == "SM-OG-01" && f.SO2OffGasPPM != nil && *f.SO2OffGasPPM == 340.0 {
+			foundSO2 = true
+		}
 	}
-	recoveryPct := float64(concCu) / float64(feedCu) * 100
-	if math.Abs(recoveryPct-81.2) > 0.2 {
-		t.Errorf("BIJIH015 Cu recovery = %.2f%%, want ~81.2%%", recoveryPct)
+	if !foundSurge || !foundDip || !foundSO2 {
+		t.Fatalf("missing smelter_upset telemetry spikes: surge=%v dip=%v so2=%v", foundSurge, foundDip, foundSO2)
 	}
-	fuelBps := float64(mb.FleetFuelLitres*100_000) / float64(mb.FleetHaulTonneKm)
-	fuelDriftPct := (fuelBps - float64(mb.BaselineFuelLPerKtKmBps)) / float64(mb.BaselineFuelLPerKtKmBps) * 100
-	if math.Abs(fuelDriftPct-22.0) > 0.5 {
-		t.Errorf("BIJIH016 fuel drift = %.2f%%, want +22%%", fuelDriftPct)
+
+	eng := rules.NewEngine(ds.Assets)
+	streamAlerts, _ := eng.EvaluateStream(ds.Frames, 0)
+	mbRep, err := reconcile.Reconcile(ds.MassBalance)
+	if err != nil {
+		t.Fatalf("reconcile smelter_upset failed: %v", err)
+	}
+	if mbRep.Balanced {
+		t.Fatalf("expected smelter_upset Balanced=false")
+	}
+	if mbRep.SmelterRecoveryBps < 9200 || mbRep.SmelterRecoveryBps > 9300 {
+		t.Errorf("smelter_upset SmelterRecoveryBps = %d, want ~9250", mbRep.SmelterRecoveryBps)
+	}
+	if mbRep.SolidsClosureErrorBps < 280 || mbRep.SolidsClosureErrorBps > 340 {
+		t.Errorf("smelter_upset SolidsClosureErrorBps = %d, want ~310", mbRep.SolidsClosureErrorBps)
+	}
+	if mbRep.AuClosureErrorBps < 450 || mbRep.AuClosureErrorBps > 510 {
+		t.Errorf("smelter_upset AuClosureErrorBps = %d, want ~480", mbRep.AuClosureErrorBps)
+	}
+
+	gotSet := make(map[string]bool)
+	for _, a := range append(streamAlerts, mbRep.Alerts...) {
+		gotSet[a.RuleID] = true
+	}
+	wantSet := map[string]bool{"BIJIH003": true, "BIJIH017": true, "BIJIH018": true}
+	if !reflect.DeepEqual(gotSet, wantSet) {
+		t.Fatalf("smelter_upset triggered rules = %v, want %v", gotSet, wantSet)
 	}
 }
 
